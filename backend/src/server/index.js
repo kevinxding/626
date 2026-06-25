@@ -9,6 +9,12 @@ import { loadProjectConfig, resolveDefaultModel } from "../services/config/index
 import { LocalGatewayStore, effectiveGatewayRunning } from "../services/gateway/index.js";
 import { createGuiBackendFromMcpConnections } from "../services/gui/index.js";
 import { generateText } from "../services/llm/client.js";
+import {
+  enrichProviderModels,
+  fetchProviderModels as fetchRemoteProviderModels,
+  loadModelMetadataCatalog,
+  testProviderConnection as runProviderConnectionTest,
+} from "../services/provider-intelligence/index.js";
 import { closeMcpConnections } from "../services/mcp/index.js";
 import { LocalThreadStore } from "../services/threadStore/index.js";
 import { createRuntimeToolRegistry } from "../tools.js";
@@ -21,6 +27,7 @@ const workspaceRoot = process.env.PANDO_WORKSPACE_ROOT?.trim()
   : defaultWorkspaceRoot;
 const runtimeDataRoot = path.join(workspaceRoot, ".pandoshare");
 const providerConnectionsPath = path.join(runtimeDataRoot, "provider-connections.json");
+const providerModelMetadataCachePath = path.join(runtimeDataRoot, "models-dev-cache.json");
 const frontendRoot = path.join(workspaceRoot, "frontend");
 const args = readArgs(process.argv.slice(2));
 const host = args.get("--host") ?? "127.0.0.1";
@@ -118,8 +125,8 @@ async function loadConfig(modelId, body = {}) {
     (await loadProjectConfig(workspaceRoot, readFileIfExists)) ??
     (await loadProjectConfig(frontendRoot, readFileIfExists));
   const config = projectConfig?.config ?? {};
-  const connectionRuntime = await loadProviderConnectionRuntimeConfig();
   const selectedModelName = typeof modelId === "string" && modelId.trim() ? modelId.trim() : undefined;
+  const connectionRuntime = await loadProviderConnectionRuntimeConfig(selectedModelName);
   const selectedProviderId = selectedModelName
     ? findProviderIdForModel(selectedModelName, connectionRuntime.connections)
     : undefined;
@@ -648,35 +655,55 @@ async function readProviderConnectionRows() {
   }
 }
 
+function normalizeObjectMap(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+}
+
 function normalizeProviderConnection(input, existing) {
+  const source = input ?? {};
   const catalog = providerCatalogById();
-  const id = normalizeProviderId(input.id ?? existing?.id);
+  const id = normalizeProviderId(source.id ?? existing?.id);
   const preset = catalog.get(id);
-  const name = String(input.name ?? existing?.name ?? preset?.name ?? id).trim() || id;
-  const baseURL = String(input.baseURL ?? existing?.baseURL ?? preset?.baseURL ?? "").trim();
-  const apiKey = typeof input.apiKey === "string" && input.apiKey.trim()
-    ? input.apiKey.trim()
+  const name = String(source.name ?? existing?.name ?? preset?.name ?? id).trim() || id;
+  const baseURL = String(source.baseURL ?? existing?.baseURL ?? preset?.baseURL ?? "").trim();
+  const modelsUrl = String(source.modelsUrl ?? existing?.modelsUrl ?? "").trim();
+  const apiKey = typeof source.apiKey === "string" && source.apiKey.trim()
+    ? source.apiKey.trim()
     : existing?.apiKey;
-  const inputEnv = normalizeStringArray(input.apiKeyEnv);
+  const inputEnv = normalizeStringArray(source.apiKeyEnv);
   const existingEnv = normalizeStringArray(existing?.apiKeyEnv);
-  const inputModels = normalizeStringArray(input.models);
+  const inputModels = normalizeStringArray(source.models);
   const existingModels = normalizeStringArray(existing?.models);
   const apiKeyEnv = inputEnv.length > 0 ? inputEnv : existingEnv.length > 0 ? existingEnv : [...(preset?.apiKeyEnv ?? [providerEnvKey(id)])];
-  const models = inputModels.length > 0 ? inputModels : existingModels.length > 0 ? existingModels : [...(preset?.models ?? ["custom-model"])];
-  const requiresBaseURL = Boolean(input.requiresBaseURL ?? existing?.requiresBaseURL ?? preset?.requiresBaseURL);
+  const models = inputModels.length > 0 ? inputModels : existingModels.length > 0 ? existingModels : [...(preset?.models ?? ["custom-model"] )];
+  const inputEnabledModels = normalizeStringArray(source.enabledModels);
+  const existingEnabledModels = normalizeStringArray(existing?.enabledModels);
+  const enabledModels = inputEnabledModels.length > 0
+    ? inputEnabledModels.filter((model) => models.includes(model))
+    : existingEnabledModels.filter((model) => models.includes(model));
+  const rawDefaultModel = String(source.defaultModel ?? existing?.defaultModel ?? "").trim();
+  const defaultModel = rawDefaultModel && models.includes(rawDefaultModel) ? rawDefaultModel : models[0];
+  const modelMetadata = normalizeObjectMap(source.modelMetadata ?? existing?.modelMetadata);
+  const requiresBaseURL = Boolean(source.requiresBaseURL ?? existing?.requiresBaseURL ?? preset?.requiresBaseURL);
   return {
     id,
     name,
-    description: String(input.description ?? existing?.description ?? preset?.description ?? "OpenAI-compatible provider.").trim(),
+    description: String(source.description ?? existing?.description ?? preset?.description ?? "OpenAI-compatible provider.").trim(),
     baseURL,
     models,
-    enabled: input.enabled === undefined ? existing?.enabled !== false : input.enabled !== false,
+    enabledModels,
+    defaultModel,
+    modelMetadata,
+    modelsUrl,
+    lastConnectionTest: normalizeObjectMap(source.lastConnectionTest ?? existing?.lastConnectionTest),
+    lastModelSync: normalizeObjectMap(source.lastModelSync ?? existing?.lastModelSync),
+    enabled: source.enabled === undefined ? existing?.enabled !== false : source.enabled !== false,
     authType: "api-key",
     apiKey,
     apiKeyEnv,
     builtin: Boolean(preset?.builtin),
-    popular: Boolean(input.popular ?? existing?.popular ?? preset?.popular),
-    custom: Boolean(input.custom ?? existing?.custom ?? preset?.custom),
+    popular: Boolean(source.popular ?? existing?.popular ?? preset?.popular),
+    custom: Boolean(source.custom ?? existing?.custom ?? preset?.custom),
     requiresBaseURL,
     updatedAtMs: Date.now(),
   };
@@ -716,8 +743,16 @@ async function writeProviderConnections(connections) {
   );
 }
 
+function providerResolvedApiKey(connection) {
+  if (connection.apiKey) return connection.apiKey;
+  for (const key of connection.apiKeyEnv ?? []) {
+    if (process.env[key]) return process.env[key];
+  }
+  return undefined;
+}
+
 function providerHasAuth(connection) {
-  return Boolean(connection.apiKey) || Boolean(connection.apiKeyEnv?.some((key) => Boolean(process.env[key])));
+  return Boolean(providerResolvedApiKey(connection));
 }
 
 function providerHasUsableEndpoint(connection) {
@@ -737,12 +772,19 @@ function sameStringArray(left, right) {
 function isCatalogEquivalentConnection(connection) {
   const preset = providerCatalogById().get(connection.id);
   if (!preset) return false;
+  const defaultModelMatchesPreset = !connection.defaultModel || connection.defaultModel === preset.models?.[0];
   return (
     connection.name === preset.name &&
     connection.description === preset.description &&
     connection.baseURL === preset.baseURL &&
     connection.enabled !== false &&
     !connection.apiKey &&
+    !connection.modelsUrl &&
+    defaultModelMatchesPreset &&
+    Object.keys(connection.modelMetadata ?? {}).length === 0 &&
+    Object.keys(connection.lastConnectionTest ?? {}).length === 0 &&
+    Object.keys(connection.lastModelSync ?? {}).length === 0 &&
+    normalizeStringArray(connection.enabledModels).length === 0 &&
     sameStringArray(connection.apiKeyEnv, preset.apiKeyEnv) &&
     sameStringArray(connection.models, preset.models)
   );
@@ -751,6 +793,12 @@ function isCatalogEquivalentConnection(connection) {
 function isProviderConnectionPersistable(connection) {
   if (connection.enabled === false) return true;
   if (connection.apiKey) return true;
+  if (connection.modelsUrl) return true;
+  if (connection.defaultModel && connection.defaultModel !== connection.models?.[0]) return true;
+  if (Object.keys(connection.modelMetadata ?? {}).length > 0) return true;
+  if (Object.keys(connection.lastConnectionTest ?? {}).length > 0) return true;
+  if (Object.keys(connection.lastModelSync ?? {}).length > 0) return true;
+  if (normalizeStringArray(connection.enabledModels).length > 0) return true;
   return !isCatalogEquivalentConnection(connection);
 }
 
@@ -761,6 +809,12 @@ function publicProviderConnection(connection) {
     description: connection.description,
     baseURL: connection.baseURL,
     models: connection.models,
+    enabledModels: connection.enabledModels,
+    defaultModel: connection.defaultModel,
+    modelMetadata: connection.modelMetadata,
+    modelsUrl: connection.modelsUrl,
+    lastConnectionTest: connection.lastConnectionTest,
+    lastModelSync: connection.lastModelSync,
     enabled: connection.enabled !== false,
     authType: connection.authType,
     apiKeyEnv: connection.apiKeyEnv,
@@ -792,6 +846,106 @@ async function saveProviderConnection(input) {
   return publicProviderConnection(next);
 }
 
+async function providerOperationConnection(input) {
+  const connections = await readProviderConnections();
+  const id = normalizeProviderId(input.id);
+  const index = connections.findIndex((connection) => connection.id === id);
+  const existing = index >= 0 ? connections[index] : undefined;
+  const connection = normalizeProviderConnection(input, existing);
+  return { connections, index, existing, connection, apiKey: providerResolvedApiKey(connection) };
+}
+
+async function testProviderConnectionRequest(input) {
+  const { connection, apiKey } = await providerOperationConnection(input);
+  return runProviderConnectionTest({ ...connection, apiKey });
+}
+
+async function fetchProviderModelsRequest(input) {
+  const { connections, index, existing, connection, apiKey } = await providerOperationConnection(input);
+  const testedAtMs = Date.now();
+  try {
+    const fetched = await fetchRemoteProviderModels({ ...connection, apiKey });
+    const modelIds = fetched.models.map((model) => model.id).filter(Boolean);
+    const catalog = await loadModelMetadataCatalog({ cachePath: providerModelMetadataCachePath });
+    const modelMetadata = enrichProviderModels({
+      providerId: connection.id,
+      models: fetched.models,
+      catalog,
+      existingMetadata: connection.modelMetadata,
+    });
+    const lastConnectionTest = {
+      ok: true,
+      status: "connected",
+      message: "Connected. /models returned " + modelIds.length + " model(s).",
+      endpoint: fetched.endpoint,
+      latencyMs: fetched.latencyMs,
+      modelCount: modelIds.length,
+      testedAtMs,
+    };
+    const next = normalizeProviderConnection({
+      ...connection,
+      models: modelIds,
+      enabledModels: modelIds,
+      defaultModel: modelIds.includes(connection.defaultModel) ? connection.defaultModel : modelIds[0],
+      modelMetadata,
+      lastConnectionTest,
+      lastModelSync: {
+        ok: true,
+        endpoint: fetched.endpoint,
+        latencyMs: fetched.latencyMs,
+        modelCount: modelIds.length,
+        catalogStale: Boolean(catalog.stale),
+        syncedAtMs: Date.now(),
+      },
+    }, existing);
+
+    if (input.save !== false) {
+      if (index >= 0) connections[index] = next;
+      else connections.push(next);
+      await writeProviderConnections(connections);
+    }
+
+    return {
+      ok: true,
+      provider: publicProviderConnection(next),
+      result: {
+        ok: true,
+        endpoint: fetched.endpoint,
+        latencyMs: fetched.latencyMs,
+        modelCount: modelIds.length,
+        models: fetched.models,
+        modelMetadata,
+        catalogStale: Boolean(catalog.stale),
+      },
+    };
+  } catch (error) {
+    const failed = providerIntelligenceErrorPayload(error);
+    return {
+      ok: false,
+      provider: publicProviderConnection(connection),
+      result: {
+        ok: false,
+        status: "failed",
+        message: failed.message,
+        errorCategory: failed.category,
+        httpStatus: failed.status,
+        endpoint: failed.endpoint,
+        detail: failed.detail,
+      },
+    };
+  }
+}
+
+function providerIntelligenceErrorPayload(error) {
+  return {
+    message: error?.message ?? String(error),
+    category: error?.category ?? "provider_error",
+    status: error?.status,
+    endpoint: error?.endpoint,
+    detail: error?.detail,
+  };
+}
+
 async function deleteProviderConnection(idValue) {
   const id = normalizeProviderId(idValue);
   const connections = await readProviderConnections();
@@ -805,15 +959,64 @@ async function deleteProviderConnection(idValue) {
   return true;
 }
 
-function providerConnectionToConfig(connection) {
+function providerModelsForUse(connection) {
+  const enabledModels = normalizeStringArray(connection.enabledModels).filter((model) => connection.models?.includes(model));
+  const models = enabledModels.length > 0 ? enabledModels : normalizeStringArray(connection.models);
+  if (connection.defaultModel && models.includes(connection.defaultModel)) {
+    return [connection.defaultModel, ...models.filter((model) => model !== connection.defaultModel)];
+  }
+  return models;
+}
+
+function findConnectionModel(connection, modelName) {
+  const target = String(modelName ?? "").trim().toLowerCase();
+  if (!target) return undefined;
+  return providerModelsForUse(connection).find((model) => String(model).trim().toLowerCase() === target);
+}
+
+function providerModelMetadata(connection, modelName) {
+  const metadata = normalizeObjectMap(connection.modelMetadata);
+  const direct = metadata[modelName];
+  if (direct && typeof direct === "object" && !Array.isArray(direct)) return direct;
+  const target = String(modelName ?? "").trim().toLowerCase();
+  const entry = Object.entries(metadata).find(([key]) => String(key).trim().toLowerCase() === target);
+  const value = entry?.[1];
+  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+
+function positiveInteger(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : undefined;
+}
+
+function providerCapabilitiesForModel(connection, modelName) {
+  const metadata = providerModelMetadata(connection, modelName);
+  const contextWindowTokens = positiveInteger(metadata?.contextWindow ?? metadata?.contextWindowTokens);
+  return contextWindowTokens ? { contextWindowTokens } : undefined;
+}
+
+function providerMetadataForModels(connection, models) {
+  const entries = models
+    .map((model) => {
+      const metadata = providerModelMetadata(connection, model);
+      return metadata ? [model, metadata] : undefined;
+    })
+    .filter(Boolean);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function providerConnectionToConfig(connection, selectedModelName) {
   if (!isProviderConnected(connection)) return undefined;
   if (!connection.baseURL && !connection.builtin) return undefined;
-  const model = connection.models?.[0] ?? "custom-model";
+  const models = providerModelsForUse(connection);
+  const model = findConnectionModel(connection, selectedModelName) ?? models[0] ?? "custom-model";
+  const capabilities = providerCapabilitiesForModel(connection, model);
   return {
     name: connection.name,
     ...(connection.baseURL ? { baseURL: connection.baseURL } : {}),
     model,
     protocol: "openai-chat-completions",
+    ...(capabilities ? { capabilities } : {}),
     auth: {
       type: "api-key",
       envKeys: connection.apiKeyEnv?.length ? connection.apiKeyEnv : [providerEnvKey(connection.id)],
@@ -822,11 +1025,11 @@ function providerConnectionToConfig(connection) {
   };
 }
 
-async function loadProviderConnectionRuntimeConfig() {
+async function loadProviderConnectionRuntimeConfig(selectedModelName) {
   const connections = await readProviderConnections();
   const providers = {};
   for (const connection of connections) {
-    const config = providerConnectionToConfig(connection);
+    const config = providerConnectionToConfig(connection, selectedModelName);
     if (config) providers[connection.id] = config;
   }
   return { connections, providers };
@@ -835,7 +1038,7 @@ async function loadProviderConnectionRuntimeConfig() {
 function findProviderIdForModel(modelName, connections) {
   const target = String(modelName).trim().toLowerCase();
   return connections.find((connection) =>
-    isProviderConnected(connection) && connection.models?.some((model) => String(model).trim().toLowerCase() === target)
+    isProviderConnected(connection) && providerModelsForUse(connection).some((model) => String(model).trim().toLowerCase() === target)
   )?.id;
 }
 
@@ -855,8 +1058,16 @@ async function listWorkspace() {
 async function modelGroups() {
   const connections = await readProviderConnections();
   return connections
-    .filter((connection) => isProviderConnected(connection) && Array.isArray(connection.models) && connection.models.length > 0)
-    .map((connection) => ({ provider: connection.name, models: connection.models }));
+    .filter((connection) => isProviderConnected(connection) && providerModelsForUse(connection).length > 0)
+    .map((connection) => {
+      const models = providerModelsForUse(connection);
+      return {
+        provider: connection.name,
+        models,
+        defaultModel: connection.defaultModel,
+        modelMetadata: providerMetadataForModels(connection, models),
+      };
+    });
 }
 
 function heartbeatTaskFromSchedule(schedule) {
@@ -1199,6 +1410,18 @@ async function handleRequest(req, res) {
 
   if (req.method === "GET" && pathname === "/api/providers/connections") {
     sendJson(res, 200, { providers: await listProviderConnections() });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/providers/connections/test") {
+    const body = await readJson(req);
+    sendJson(res, 200, { result: await testProviderConnectionRequest(body) });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/providers/connections/fetch-models") {
+    const body = await readJson(req);
+    sendJson(res, 200, await fetchProviderModelsRequest(body));
     return;
   }
 

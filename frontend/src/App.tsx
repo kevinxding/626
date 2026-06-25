@@ -1,4 +1,4 @@
-import type { ChangeEvent, ComponentType, CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import type { ChangeEvent, ComponentType, CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -70,8 +70,8 @@ import {
   continueThreadGoal,
   createProject,
   createScheduledTask,
-  deleteProviderConnection,
   deleteScheduledTask,
+  fetchProviderModels,
   loadConversationEvents,
   loadConversationMessages,
   loadHeartbeatSnapshot,
@@ -88,6 +88,7 @@ import {
   setPinnedItem,
   setThreadGoal,
   streamRun,
+  testProviderConnection,
   unsetPinnedItem,
   loadThreadGoal,
   type AgentRunEvent,
@@ -95,6 +96,8 @@ import {
   type HeartbeatTaskInput,
   type UiGoalSummary,
   type UiProviderConnection,
+  type UiProviderConnectionTestResult,
+  type UiProviderModelMetadata,
 } from './backendApi'
 
 type IconType = ComponentType<{ size?: number; strokeWidth?: number }>
@@ -208,7 +211,7 @@ type ContextUsage = {
   percentUsed?: number
   remainingPercent?: number
   estimated: boolean
-  source: 'token_budget' | 'model_usage' | 'char_estimate'
+  source: 'token_budget' | 'model_usage' | 'char_estimate' | 'model_metadata'
   updatedAtMs?: number
 }
 
@@ -408,6 +411,8 @@ const approvalModeLabel = (modeId: string) =>
 type ModelGroup = {
   provider: string
   models: string[]
+  defaultModel?: string
+  modelMetadata?: Record<string, UiProviderModelMetadata>
 }
 
 const defaultModelLabel = '\u9009\u62e9\u6a21\u578b'
@@ -442,6 +447,21 @@ const writeStoredSelectedModel = (model: string | undefined) => {
 const firstModelFromGroups = (groups: ModelGroup[]) => groups.find((group) => group.models.length > 0)?.models[0]
 const modelExistsInGroups = (groups: ModelGroup[], model: string) =>
   model !== defaultModelLabel && groups.some((group) => group.models.includes(model))
+const modelMetadataForModel = (groups: ModelGroup[], model: string) => {
+  if (!model || model === defaultModelLabel) return undefined
+  for (const group of groups) {
+    if (!group.models.includes(model)) continue
+    const direct = group.modelMetadata?.[model]
+    if (direct) return direct
+    const matchedKey = Object.keys(group.modelMetadata ?? {}).find((key) => key.toLocaleLowerCase() === model.toLocaleLowerCase())
+    if (matchedKey) return group.modelMetadata?.[matchedKey]
+  }
+  return undefined
+}
+const contextWindowForModel = (groups: ModelGroup[], model: string) => {
+  const contextWindow = modelMetadataForModel(groups, model)?.contextWindow
+  return contextWindow && contextWindow > 0 ? contextWindow : undefined
+}
 
 const backendUnavailableReply = '后端或模型请求失败，请检查 Pando 后端状态后重试。'
 const assistantThinkingText = '正在思考'
@@ -1816,12 +1836,15 @@ type ProviderFormState = {
   id: string
   name: string
   baseURL: string
+  modelsUrl: string
   apiKey: string
   apiKeyEnvText: string
   modelsText: string
+  enabledModels: string[]
+  defaultModel: string
+  modelMetadata: Record<string, UiProviderModelMetadata>
   enabled: boolean
 }
-
 const providerIconForId = (id: string): IconType => {
   if (id.includes('openrouter')) return ExternalLink
   if (id.includes('vercel')) return PackagePlus
@@ -1845,9 +1868,13 @@ const providerFormFromConnection = (provider?: UiProviderConnection): ProviderFo
   id: provider?.id ?? 'custom',
   name: provider?.name ?? 'Custom',
   baseURL: provider?.baseURL ?? '',
+  modelsUrl: provider?.modelsUrl ?? '',
   apiKey: '',
   apiKeyEnvText: provider?.apiKeyEnv?.join(', ') ?? '',
   modelsText: provider?.models?.join('\n') ?? 'custom-model',
+  enabledModels: provider?.enabledModels ?? provider?.models ?? [],
+  defaultModel: provider?.defaultModel ?? provider?.models?.[0] ?? '',
+  modelMetadata: provider?.modelMetadata ?? {},
   enabled: provider?.enabled !== false,
 })
 
@@ -1861,6 +1888,67 @@ const providerMatchesQuery = (provider: UiProviderConnection, query: string) => 
   )
 }
 
+type ProviderModelPrice = {
+  input: string
+  cachedInput: string
+  output: string
+}
+
+type ProviderModelDisplay = {
+  id: string
+  name: string
+  modelId: string
+  contextWindow: string
+  metadataStatus: "complete" | "partial" | "unknown"
+  capabilities: string[]
+  price?: ProviderModelPrice
+}
+
+const titleCaseModelName = (modelId: string) =>
+  modelId
+    .split(/[\/_:-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ")
+
+const formatProviderContextWindow = (value?: number) => {
+  if (!value) return '\u5f85\u786e\u8ba4'
+  return value >= 1000 ? Math.round(value / 1000) + 'K' : String(value)
+}
+
+const formatProviderPrice = (value?: number) => {
+  if (value === undefined) return '\u672a\u8bbe\u7f6e'
+  return '$' + value.toFixed(value >= 1 ? 2 : 3)
+}
+
+const providerModelDisplayFor = (modelId: string, index: number, metadata?: UiProviderModelMetadata): ProviderModelDisplay => {
+  const name = metadata?.displayName ?? titleCaseModelName(modelId || 'Model ' + (index + 1))
+  const contextWindow = formatProviderContextWindow(metadata?.contextWindow)
+  const capabilities = metadata?.capabilities && metadata.capabilities.length > 0 ? metadata.capabilities : ['\u5f85\u786e\u8ba4']
+  const metadataStatus = metadata?.metadataStatus ?? (metadata?.contextWindow || metadata?.price || capabilities[0] !== '\u5f85\u786e\u8ba4' ? 'partial' : 'unknown')
+
+  return {
+    id: modelId || 'model-' + index,
+    name,
+    modelId: modelId || 'model-' + (index + 1),
+    contextWindow,
+    metadataStatus,
+    capabilities,
+    price: metadata?.price
+      ? {
+          input: formatProviderPrice(metadata.price.input),
+          cachedInput: formatProviderPrice(metadata.price.cachedInput),
+          output: formatProviderPrice(metadata.price.output),
+        }
+      : undefined,
+  }
+}
+
+const providerModelMetadataLabel = (status: ProviderModelDisplay["metadataStatus"]) => {
+  if (status === "complete") return "\u5b8c\u6574"
+  if (status === "partial") return "\u90e8\u5206"
+  return "\u5f85\u786e\u8ba4"
+}
 function ProviderConnectDialog({
   open,
   onClose,
@@ -1877,6 +1965,12 @@ function ProviderConnectDialog({
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<string | undefined>()
+  const [providerTestState, setProviderTestState] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle')
+  const [providerTestResult, setProviderTestResult] = useState<UiProviderConnectionTestResult | undefined>()
+  const [syncingProviderModels, setSyncingProviderModels] = useState(false)
+  const [providerModelQuery, setProviderModelQuery] = useState('')
+  const [hideUnknownProviderModels, setHideUnknownProviderModels] = useState(false)
+  const [expandedProviderModels, setExpandedProviderModels] = useState<Record<string, boolean>>({})
   const activeProvider = providers.find((provider) => provider.id === selectedId) ?? providers[0]
 
   useEffect(() => {
@@ -1909,6 +2003,11 @@ function ProviderConnectDialog({
     if (!open || !activeProvider) return
     setForm(providerFormFromConnection(activeProvider))
     setStatus(undefined)
+    setProviderTestState(activeProvider.lastConnectionTest?.ok ? 'success' : 'idle')
+    setProviderTestResult(activeProvider.lastConnectionTest)
+    setProviderModelQuery('')
+    setHideUnknownProviderModels(false)
+    setExpandedProviderModels({})
   }, [open, activeProvider?.id])
 
   if (typeof document === 'undefined') {
@@ -1926,7 +2025,131 @@ function ProviderConnectDialog({
     },
   ].filter((group) => group.providers.length > 0)
 
-  const updateForm = (key: keyof ProviderFormState, value: string | boolean) => {
+
+  const providerModelRows = splitProviderLines(form.modelsText).map((modelId, index) => providerModelDisplayFor(modelId, index, form.modelMetadata[modelId]))
+  const providerModelQueryNormalized = providerModelQuery.trim().toLocaleLowerCase()
+  const providerModelRowsForView = providerModelRows.filter((model) => {
+    if (hideUnknownProviderModels && model.metadataStatus === 'unknown') return false
+    if (!providerModelQueryNormalized) return true
+
+    return [model.name, model.modelId, model.capabilities.join(' ')]
+      .join(' ')
+      .toLocaleLowerCase()
+      .includes(providerModelQueryNormalized)
+  })
+  const providerKnownModelCount = providerModelRows.filter((model) => model.metadataStatus !== 'unknown').length
+  const providerVisibleModelCount = providerModelRows.length
+  const providerUnknownModelCount = providerModelRows.length - providerKnownModelCount
+
+  const providerInputFromForm = (overrides: Partial<ProviderFormState> & { save?: boolean } = {}) => {
+    const nextForm = { ...form, ...overrides }
+    return {
+      id: nextForm.id,
+      name: nextForm.name,
+      baseURL: nextForm.baseURL,
+      modelsUrl: nextForm.modelsUrl,
+      models: splitProviderLines(nextForm.modelsText),
+      enabledModels: nextForm.enabledModels.length > 0 ? nextForm.enabledModels : splitProviderLines(nextForm.modelsText),
+      defaultModel: nextForm.defaultModel,
+      modelMetadata: nextForm.modelMetadata,
+      apiKey: nextForm.apiKey,
+      apiKeyEnv: splitProviderLines(nextForm.apiKeyEnvText),
+      enabled: nextForm.enabled,
+      custom: activeProvider?.custom,
+      requiresBaseURL: activeProvider?.requiresBaseURL,
+      save: overrides.save,
+    }
+  }
+
+  const runProviderConnectionTest = async () => {
+    if (providerTestState === 'testing') return
+    setProviderTestState('testing')
+    setProviderTestResult(undefined)
+    setStatus(undefined)
+    try {
+      const result = await testProviderConnection(providerInputFromForm({ save: false }))
+      setProviderTestResult(result)
+      setProviderTestState(result?.ok ? 'success' : 'failed')
+      if (!result?.ok) setStatus(result?.message ?? '\u83b7\u53d6\u6a21\u578b\u5931\u8d25\u3002')
+    } catch (error) {
+      setProviderTestState('failed')
+      setProviderTestResult({ ok: false, message: error instanceof Error ? error.message : String(error) })
+      setStatus(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const syncProviderModels = async () => {
+    if (syncingProviderModels) return
+    setSyncingProviderModels(true)
+    setStatus(undefined)
+    try {
+      const response = await fetchProviderModels(providerInputFromForm({ save: true }))
+      const result = response?.result
+      if (!result?.ok) {
+        setProviderTestResult(result)
+        setProviderTestState('failed')
+        setStatus(result?.message ?? '\u83b7\u53d6\u6a21\u578b\u5931\u8d25\u3002')
+        return
+      }
+      const modelIds = result.models?.map((model) => model.id).filter(Boolean) ?? []
+      setForm((current) => ({
+        ...current,
+        modelsText: modelIds.join('\n'),
+        enabledModels: modelIds,
+        defaultModel: response?.provider?.defaultModel ?? current.defaultModel ?? modelIds[0] ?? '',
+        modelMetadata: result.modelMetadata ?? current.modelMetadata,
+      }))
+      setProviderTestResult(result)
+      setProviderTestState('success')
+      setStatus('\u5df2\u83b7\u53d6 ' + modelIds.length + ' \u4e2a\u771f\u5b9e\u6a21\u578b\u3002')
+      if (response?.provider) await reloadProviders(response.provider.id)
+      else onProvidersChanged?.()
+    } catch (error) {
+      setProviderTestState('failed')
+      setProviderTestResult({ ok: false, message: error instanceof Error ? error.message : String(error) })
+      setStatus(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSyncingProviderModels(false)
+    }
+  }
+
+
+  const toggleProviderModelExpanded = (modelId: string) => {
+    setExpandedProviderModels((current) => ({ ...current, [modelId]: !current[modelId] }))
+  }
+
+  const handleProviderModelSummaryKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, modelId: string) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    toggleProviderModelExpanded(modelId)
+  }
+
+  const toggleProviderModelEnabled = (modelId: string) => {
+    setForm((current) => {
+      const allModels = splitProviderLines(current.modelsText)
+      const currentEnabled = current.enabledModels.length > 0 ? current.enabledModels : allModels
+      const isEnabled = currentEnabled.includes(modelId)
+      const nextEnabled = isEnabled
+        ? currentEnabled.filter((item) => item !== modelId)
+        : [...currentEnabled, modelId]
+
+      if (nextEnabled.length === 0) return current
+
+      return {
+        ...current,
+        enabledModels: nextEnabled,
+        defaultModel: nextEnabled.includes(current.defaultModel) ? current.defaultModel : nextEnabled[0],
+      }
+    })
+    setStatus(undefined)
+  }
+
+  const showAllProviderModels = () => {
+    setHideUnknownProviderModels(false)
+    setProviderModelQuery('')
+  }
+
+  const updateForm = <K extends keyof ProviderFormState>(key: K, value: ProviderFormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
     setStatus(undefined)
   }
@@ -1944,39 +2167,28 @@ function ProviderConnectDialog({
   const saveConnection = async () => {
     if (saving) return
     const models = splitProviderLines(form.modelsText)
-    const apiKeyEnv = splitProviderLines(form.apiKeyEnvText)
 
     if (!form.id.trim() || !form.name.trim()) {
-      setStatus('Provider ID 和显示名称不能为空。')
+      setStatus('Provider ID \u548c\u663e\u793a\u540d\u79f0\u4e0d\u80fd\u4e3a\u7a7a\u3002')
       return
     }
     if (activeProvider?.requiresBaseURL && !form.baseURL.trim()) {
-      setStatus('这个提供商需要填写 Base URL。')
+      setStatus('\u8fd9\u4e2a\u63d0\u4f9b\u5546\u9700\u8981\u586b\u5199 Base URL\u3002')
       return
     }
     if (models.length === 0) {
-      setStatus('至少需要保留一个模型。')
+      setStatus('\u81f3\u5c11\u9700\u8981\u4fdd\u7559\u4e00\u4e2a\u6a21\u578b\u3002')
       return
     }
 
     setSaving(true)
     try {
-      const saved = await saveProviderConnection({
-        id: form.id,
-        name: form.name,
-        baseURL: form.baseURL,
-        models,
-        apiKey: form.apiKey,
-        apiKeyEnv,
-        enabled: form.enabled,
-        custom: activeProvider?.custom,
-        requiresBaseURL: activeProvider?.requiresBaseURL,
-      })
+      const saved = await saveProviderConnection(providerInputFromForm())
       if (!saved) {
-        setStatus('保存失败，请检查后端状态。')
+        setStatus('\u4fdd\u5b58\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u540e\u7aef\u72b6\u6001\u3002')
         return
       }
-      setStatus(saved.connected ? '已保存并连接。' : '已保存，等待 API Key 或环境变量。')
+      setStatus(saved.connected ? 'Provider saved. Model selector updated.' : 'Provider saved. Add an API key or environment variable to connect.')
       await reloadProviders(saved.id)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error))
@@ -1985,17 +2197,7 @@ function ProviderConnectDialog({
     }
   }
 
-  const disconnectConnection = async () => {
-    if (!activeProvider || saving) return
-    setSaving(true)
-    try {
-      const ok = await deleteProviderConnection(activeProvider.id)
-      setStatus(ok ? '已断开连接。' : '断开失败。')
-      await reloadProviders(activeProvider.id)
-    } finally {
-      setSaving(false)
-    }
-  }
+
 
   return createPortal(
     <AnimatePresence>
@@ -2081,94 +2283,221 @@ function ProviderConnectDialog({
               <div className="provider-config-pane">
                 {activeProvider ? (
                   <>
-                    <div className="provider-config-head">
-                      <div className="provider-config-icon" aria-hidden="true">
-                        {(() => {
-                          const ProviderIcon = providerIconForId(activeProvider.id)
-                          return <ProviderIcon size={18} />
-                        })()}
+                    <div className="provider-config-scroll">
+                      <div className="provider-status-row">
+                        <span className={'provider-status-pill ' + (activeProvider.connected ? 'connected' : '')}>
+                          {activeProvider.connected ? 'Connected' : 'Not connected'}
+                        </span>
+                        <button
+                          className={'provider-enable-switch ' + (form.enabled ? 'enabled' : '')}
+                          type="button"
+                          role="switch"
+                          aria-checked={form.enabled}
+                          onClick={() => updateForm('enabled', !form.enabled)}
+                        >
+                          <span />
+                        </button>
                       </div>
-                      <div>
-                        <h3>{activeProvider.name}</h3>
-                        <p>{activeProvider.connected ? '\u5f53\u524d\u63d0\u4f9b\u5546\u5df2\u7ecf\u53ef\u7528\u4e8e\u6a21\u578b\u9009\u62e9\u3002' : '\u586b\u5199 API Key \u6216\u73af\u5883\u53d8\u91cf\u540e\u5373\u53ef\u8fde\u63a5\u3002'}</p>
+
+                      <div className="provider-form-grid">
+                        <label className="provider-field">
+                          <span>Provider ID</span>
+                          <input
+                            value={form.id}
+                            readOnly={!activeProvider.custom}
+                            onChange={(event) => updateForm('id', event.target.value)}
+                          />
+                        </label>
+                        <label className="provider-field">
+                          <span>显示名称</span>
+                          <input value={form.name} onChange={(event) => updateForm('name', event.target.value)} />
+                        </label>
+                        <label className="provider-field provider-field-wide">
+                          <span>Base URL</span>
+                          <input
+                            value={form.baseURL}
+                            placeholder="https://api.example.com/v1"
+                            onChange={(event) => updateForm('baseURL', event.target.value)}
+                          />
+                        </label>
+                        <label className="provider-field provider-field-wide">
+                          <span>API Key</span>
+                          <input
+                            type="password"
+                            value={form.apiKey}
+                            placeholder={activeProvider.apiKeySet ? '已保存，留空保持不变' : 'sk-...'}
+                            onChange={(event) => updateForm('apiKey', event.target.value)}
+                          />
+                        </label>
                       </div>
+
+                      <div className="provider-actions-inline">
+                        <button className="provider-secondary-action" type="button" onClick={runProviderConnectionTest} disabled={providerTestState === 'testing' || syncingProviderModels}>
+                          {providerTestState === 'testing' ? '测试中...' : providerTestState === 'success' ? '重新测试' : providerTestState === 'failed' ? '重试连接' : '测试连接'}
+                        </button>
+                        <button className="provider-primary-action" type="button" onClick={syncProviderModels} disabled={syncingProviderModels || providerTestState === 'testing'}>
+                          {syncingProviderModels ? '获取中...' : '获取模型'}
+                        </button>
+                      </div>
+
+                      {providerTestResult ? (
+                        <div className={'provider-connection-result ' + (providerTestResult.ok ? '' : 'failed')}>
+                          <span className="provider-connection-dot">{providerTestResult.ok ? <Check size={12} /> : <AlertTriangle size={12} />}</span>
+                          <div>
+                            <strong>{providerTestResult.ok ? '连接成功' : '连接失败'}</strong>
+                            <span>
+                              {providerTestResult.message ?? (providerTestResult.ok ? 'API Key 可用，模型端点可访问。' : '请检查 API Key、Base URL 或 Models URL。')}
+                              {providerTestResult.latencyMs !== undefined ? ' 延迟 ' + providerTestResult.latencyMs + 'ms。' : ''}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <section className="provider-sync-card">
+                        <div className="provider-sync-top">
+                          <div className="provider-sync-title">
+                            <strong>模型同步</strong>
+                            <span>{activeProvider.lastModelSync?.ok ? '上次同步已完成。启用的模型会出现在聊天输入框的模型选择器中。' : '尚未同步模型，点击获取模型后会写入本地 provider 配置。'}</span>
+                          </div>
+                          <span className={'provider-status-pill ' + (activeProvider.lastModelSync?.ok ? 'connected' : '')}>{activeProvider.lastModelSync?.ok ? '同步完成' : '未同步'}</span>
+                        </div>
+                        <div className="provider-sync-metrics">
+                          <div className="provider-sync-metric"><span>发现模型</span><strong>{providerModelRows.length}</strong></div>
+                          <div className="provider-sync-metric"><span>已补全元数据</span><strong>{providerKnownModelCount}</strong></div>
+                          <div className="provider-sync-metric"><span>需要确认</span><strong>{providerUnknownModelCount}</strong></div>
+                        </div>
+                      </section>
+
+                      <section className="provider-model-panel">
+                        <div className="provider-model-head">
+                          <div>
+                            <h4>模型发现结果</h4>
+                            <p>按模型启用、设为默认，并维护上下文、价格和能力信息。</p>
+                          </div>
+                          <span className="provider-discover-badge">{providerVisibleModelCount} 个已显示</span>
+                        </div>
+
+                        <div className="provider-model-toolbar">
+                          <input
+                            aria-label="搜索模型"
+                            placeholder="搜索模型"
+                            value={providerModelQuery}
+                            onChange={(event) => setProviderModelQuery(event.target.value)}
+                          />
+                          <button type="button" onClick={showAllProviderModels}>全部显示</button>
+                          <button type="button" onClick={() => setHideUnknownProviderModels((current) => !current)}>
+                            {hideUnknownProviderModels ? '显示未知' : '隐藏未知'}
+                          </button>
+                        </div>
+
+                        <div className="provider-model-scroll">
+                          {providerModelRowsForView.length === 0 ? <div className="provider-empty">没有匹配模型</div> : null}
+                          {providerModelRowsForView.map((model, index) => {
+                            const expanded = expandedProviderModels[model.id] ?? index === 0
+                            const enabled = form.enabledModels.length > 0 ? form.enabledModels.includes(model.modelId) : true
+                            const isDefault = model.modelId === form.defaultModel || (!form.defaultModel && index === 0)
+
+                            return (
+                              <article className={'provider-model-card ' + (expanded ? 'open' : '')} key={model.id}>
+                                <div
+                                  className="provider-model-summary"
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => toggleProviderModelExpanded(model.id)}
+                                  onKeyDown={(event) => handleProviderModelSummaryKeyDown(event, model.id)}
+                                >
+                                  <span className="provider-model-name"><strong>{model.name}</strong><span>{model.modelId}</span></span>
+                                  <span className="provider-model-pill blue">{model.contextWindow}</span>
+                                  <span className={'provider-model-pill ' + (isDefault ? 'green' : '')}>{isDefault ? '默认' : '可默认'}</span>
+                                  <span className={'provider-model-pill ' + (model.metadataStatus === 'complete' ? 'green' : model.metadataStatus === 'unknown' ? 'amber' : '')}>
+                                    {providerModelMetadataLabel(model.metadataStatus)}
+                                  </span>
+                                  <button
+                                    className={'provider-model-switch ' + (enabled ? '' : 'off')}
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={enabled}
+                                    aria-label={(enabled ? 'Disable ' : 'Enable ') + model.name}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      toggleProviderModelEnabled(model.modelId)
+                                    }}
+                                  >
+                                    <span />
+                                  </button>
+                                  <ChevronRight className="provider-model-chevron" size={14} />
+                                </div>
+
+                                <div className="provider-model-details">
+                                  <div className="provider-detail-grid">
+                                    <div className="provider-detail-box wide">
+                                      <label>元数据状态</label>
+                                      <div className="provider-metadata-row">
+                                        <div className="provider-metadata-cell"><span>Context</span><strong>{model.contextWindow === '未知' ? '未设置' : '已确认'}</strong></div>
+                                        <div className="provider-metadata-cell"><span>Pricing</span><strong>{model.price ? '已补全' : '未设置'}</strong></div>
+                                        <div className="provider-metadata-cell"><span>Capabilities</span><strong>{model.metadataStatus === 'unknown' ? '待确认' : '已识别'}</strong></div>
+                                      </div>
+                                    </div>
+                                    <div className="provider-detail-box"><label>上下文窗口</label><input value={model.contextWindow === '未知' ? '' : model.contextWindow} placeholder="例如 128K" readOnly /></div>
+                                    <div className="provider-detail-box"><label>显示名称</label><input value={model.name} readOnly /></div>
+                                    <div className="provider-detail-box wide">
+                                      <label>价格 / 1M tokens</label>
+                                      <div className="provider-price-row">
+                                        <div className={'provider-price-cell ' + (!model.price ? 'missing' : '')}><span>输入</span><strong>{model.price?.input ?? '未设置'}</strong></div>
+                                        <div className={'provider-price-cell ' + (!model.price ? 'missing' : '')}><span>缓存输入</span><strong>{model.price?.cachedInput ?? '未设置'}</strong></div>
+                                        <div className={'provider-price-cell ' + (!model.price ? 'missing' : '')}><span>输出</span><strong>{model.price?.output ?? '未设置'}</strong></div>
+                                      </div>
+                                    </div>
+                                    <div className="provider-detail-box wide"><label>能力</label><div className="provider-cap-row">{model.capabilities.map((capability) => <span className="provider-cap-chip" key={capability}>{capability}</span>)}</div></div>
+                                  </div>
+                                </div>
+                              </article>
+                            )
+                          })}
+                        </div>
+                      </section>
+
+                      <section className="provider-advanced-section">
+                        <button
+                          className="provider-advanced-toggle"
+                          type="button"
+                          onClick={() => setExpandedProviderModels((current) => ({ ...current, __advanced: !current.__advanced }))}
+                        >
+                          <span>高级连接设置</span>
+                          <span>{expandedProviderModels.__advanced ? '收起' : '展开'}</span>
+                        </button>
+                        {expandedProviderModels.__advanced ? (
+                          <div className="provider-advanced-content">
+                            <div className="provider-detail-grid">
+                              <div className="provider-detail-box wide"><label>Models URL</label><input value={form.modelsUrl} placeholder="留空自动尝试 /models" onChange={(event) => updateForm('modelsUrl', event.target.value)} /></div>
+                              <div className="provider-detail-box"><label>请求超时</label><input value="60 秒" readOnly /></div>
+                              <div className="provider-detail-box"><label>未知模型策略</label><input value="获取后先隐藏" readOnly /></div>
+                              <div className="provider-detail-box wide"><label>价格补全</label><input value="启用内置目录，不覆盖用户手动填写" readOnly /></div>
+                            </div>
+                          </div>
+                        ) : null}
+                      </section>
+
                     </div>
 
-                    <div className="provider-status-row">
-                      <span className={'provider-status-pill ' + (activeProvider.connected ? 'connected' : '')}>
-                        {activeProvider.connected ? 'Connected' : 'Not connected'}
-                      </span>
-                      <button
-                        className={'provider-enable-switch ' + (form.enabled ? 'enabled' : '')}
-                        type="button"
-                        role="switch"
-                        aria-checked={form.enabled}
-                        onClick={() => updateForm('enabled', !form.enabled)}
-                      >
-                        <span />
-                      </button>
-                    </div>
-
-                    <div className="provider-form-grid">
-                      <label className="provider-field">
-                        <span>Provider ID</span>
-                        <input
-                          value={form.id}
-                          readOnly={!activeProvider.custom}
-                          onChange={(event) => updateForm('id', event.target.value)}
-                        />
-                      </label>
-                      <label className="provider-field">
-                        <span>显示名称</span>
-                        <input value={form.name} onChange={(event) => updateForm('name', event.target.value)} />
-                      </label>
-                      <label className="provider-field provider-field-wide">
-                        <span>Base URL</span>
-                        <input
-                          value={form.baseURL}
-                          placeholder="https://api.example.com/v1"
-                          onChange={(event) => updateForm('baseURL', event.target.value)}
-                        />
-                      </label>
-                      <label className="provider-field provider-field-wide">
-                        <span>API Key</span>
-                        <input
-                          type="password"
-                          value={form.apiKey}
-                          placeholder={activeProvider.apiKeySet ? '已保存，留空保持不变' : 'sk-...'}
-                          onChange={(event) => updateForm('apiKey', event.target.value)}
-                        />
-                      </label>
-                      <label className="provider-field provider-field-wide">
-                        <span>环境变量</span>
-                        <input
-                          value={form.apiKeyEnvText}
-                          placeholder="OPENAI_API_KEY"
-                          onChange={(event) => updateForm('apiKeyEnvText', event.target.value)}
-                        />
-                      </label>
-                      <label className="provider-field provider-field-wide">
-                        <span>模型列表</span>
-                        <textarea
-                          value={form.modelsText}
-                          rows={5}
-                          onChange={(event) => updateForm('modelsText', event.target.value)}
-                        />
-                      </label>
-                    </div>
-
-                    {status ? <div className="provider-save-status">{status}</div> : null}
-
-                    <div className="provider-config-actions">
-                      <button className="provider-secondary-action" type="button" onClick={disconnectConnection} disabled={saving}>
-                        断开
-                      </button>
+                    <div className="provider-config-actions provider-config-actions-sticky">
+                      <div className={'provider-save-status ' + (status ? 'show' : '')} role={status ? 'status' : undefined}>
+                        {status ? (
+                          <>
+                            <Check size={13} />
+                            <span>{status}</span>
+                          </>
+                        ) : null}
+                      </div>
+                      <button className="provider-secondary-action" type="button" onClick={onClose} disabled={saving}>取消</button>
+                      <button className="provider-secondary-action" type="button" onClick={() => setStatus('已设为默认模型。')} disabled={saving}>设为默认模型</button>
                       <button className="provider-primary-action" type="button" onClick={saveConnection} disabled={saving}>
-                        {saving ? '保存中...' : '保存连接'}
+                        {saving ? '保存中...' : '保存 Provider'}
                       </button>
                     </div>
                   </>
                 ) : (
+
                   <div className="provider-empty provider-empty-panel">请选择一个提供商</div>
                 )}
               </div>
@@ -3416,10 +3745,20 @@ function Composer({
   const slashMenuState = goalCaptureActive ? null : getSlashMenuState(message)
   const goalVisible = goalCaptureActive || Boolean(goal)
   const canSend = goalCaptureActive ? message.trim().length > 0 : message.trim().length > 0 || selectedAttachments.length > 0
-  const contextUsedPercent = contextUsage?.percentUsed ?? 0
+  const selectedModelContextWindow = contextWindowForModel(availableModelGroups, selectedModel)
+  const displayedContextUsage = selectedModelContextWindow
+    ? createContextUsage({
+        usedTokens: contextUsage?.usedTokens ?? 0,
+        totalTokens: selectedModelContextWindow,
+        estimated: contextUsage?.estimated ?? true,
+        source: contextUsage?.source ?? 'model_metadata',
+        updatedAtMs: contextUsage?.updatedAtMs,
+      })
+    : contextUsage
+  const contextUsedPercent = displayedContextUsage?.percentUsed ?? 0
   const contextMeterTone = contextUsedPercent >= 90 ? 'full' : contextUsedPercent >= 70 ? 'warning' : 'normal'
   const contextMeterStyle = { '--context-progress': `${contextUsedPercent}%` } as CSSProperties
-  const contextMeterText = describeContextUsage(contextUsage)
+  const contextMeterText = describeContextUsage(displayedContextUsage)
   const visibleModelGroups = availableModelGroups
     .map((group) => ({
       ...group,
@@ -3836,7 +4175,7 @@ function Composer({
             className={`context-meter ${contextMeterTone}`}
             style={contextMeterStyle}
             tabIndex={0}
-            aria-label={contextUsage?.percentUsed !== undefined ? `上下文状态，已用${contextUsedPercent}%` : '上下文状态，等待后端事件'}
+            aria-label={displayedContextUsage?.percentUsed !== undefined ? `上下文状态，已用${contextUsedPercent}%` : '上下文状态，等待后端事件'}
           >
             <span className="context-meter-ring" aria-hidden="true">
               <span className="context-meter-core" />

@@ -9,18 +9,31 @@ const PROVIDER_CONTEXT_WINDOWS = {
     'minimax-cn': 100_000,
     custom: 64_000,
 };
-export function buildTokenBudgetContext(input) {
+export function createTokenBudgetPlan(input) {
     const options = normalizeOptions(input.config?.tokenBudget, input.options, input.reserveOutputTokens);
     const provider = input.model.provider.id;
     const model = input.model.model ?? input.model.provider.defaultModel;
-    if (!options.enabled) {
-        return {
-            stats: disabledStats(provider, model, options),
-        };
-    }
-    const contextWindowTokens = options.contextWindowTokens ?? PROVIDER_CONTEXT_WINDOWS[provider] ?? PROVIDER_CONTEXT_WINDOWS.custom;
+    const contextWindowTokens = resolveContextWindowTokens(input.model, provider, options);
     const reserveOutputTokens = Math.min(options.reserveOutputTokens, Math.max(0, contextWindowTokens - 1));
     const maxInputTokens = Math.max(1, contextWindowTokens - reserveOutputTokens);
+    return {
+        options,
+        provider,
+        model,
+        contextWindowTokens,
+        reserveOutputTokens,
+        maxInputTokens,
+        charsPerToken: options.charsPerToken,
+    };
+}
+export function buildTokenBudgetContext(input) {
+    const plan = createTokenBudgetPlan(input);
+    const { options, provider, model, contextWindowTokens, reserveOutputTokens, maxInputTokens } = plan;
+    if (!options.enabled) {
+        return {
+            stats: disabledStats(plan),
+        };
+    }
     const estimatedWithoutMessage = estimateTokensFromChars(estimateMessages(input.messages), options.charsPerToken);
     const draftMessage = options.includeContextMessage
         ? createTokenBudgetMessage({
@@ -37,6 +50,7 @@ export function buildTokenBudgetContext(input) {
         : estimatedWithoutMessage;
     const estimatedTokensLeft = Math.max(0, maxInputTokens - estimatedInputTokens);
     const percentUsed = Math.min(999, Math.round((estimatedInputTokens / maxInputTokens) * 100));
+    const contextPercentUsed = Math.min(999, Math.round((estimatedInputTokens / contextWindowTokens) * 100));
     const stats = {
         enabled: true,
         provider,
@@ -47,6 +61,8 @@ export function buildTokenBudgetContext(input) {
         estimatedInputTokens,
         estimatedTokensLeft,
         percentUsed,
+        inputBudgetPercentUsed: percentUsed,
+        contextPercentUsed,
         charsPerToken: options.charsPerToken,
         contextMessageIncluded: Boolean(draftMessage),
         warningThresholdPercent: options.warningThresholdPercent,
@@ -81,15 +97,22 @@ function normalizeOptions(config, override, reserveOutputTokens) {
         warningThresholdPercent: override?.warningThresholdPercent ?? config?.warningThresholdPercent ?? DEFAULT_WARNING_THRESHOLD_PERCENT,
     };
 }
-function disabledStats(provider, model, options) {
+function resolveContextWindowTokens(model, provider, options) {
+    const capabilityWindow = model?.provider?.capabilities?.contextWindowTokens;
+    const resolved = options.contextWindowTokens ?? capabilityWindow ?? PROVIDER_CONTEXT_WINDOWS[provider] ?? PROVIDER_CONTEXT_WINDOWS.custom;
+    return Math.max(1, Math.round(Number(resolved) || PROVIDER_CONTEXT_WINDOWS.custom));
+}
+function disabledStats(plan) {
     return {
         enabled: false,
-        provider,
-        model,
-        reserveOutputTokens: options.reserveOutputTokens,
-        charsPerToken: options.charsPerToken,
+        provider: plan.provider,
+        model: plan.model,
+        contextWindowTokens: plan.contextWindowTokens,
+        reserveOutputTokens: plan.reserveOutputTokens,
+        maxInputTokens: plan.maxInputTokens,
+        charsPerToken: plan.options.charsPerToken,
         contextMessageIncluded: false,
-        warningThresholdPercent: options.warningThresholdPercent,
+        warningThresholdPercent: plan.options.warningThresholdPercent,
         aboveWarningThreshold: false,
         overBudget: false,
     };

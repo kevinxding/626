@@ -4,7 +4,7 @@ import { resolveDefaultModel } from './services/config/index.js';
 import { buildThreadContext, } from './services/contextBuilder/index.js';
 import { compactThreadHistory, DEFAULT_AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES, isContextLengthError, shouldAutoCompactThread, } from './services/compact/index.js';
 import { createEventRecorder, eventBase, previewText, } from './services/events/index.js';
-import { buildTokenBudgetContext } from './services/tokenBudget/index.js';
+import { buildTokenBudgetContext, createTokenBudgetPlan } from './services/tokenBudget/index.js';
 import { LocalThreadStore, modelMetadata, } from './services/threadStore/index.js';
 import { createDefaultToolRegistry } from './tools.js';
 import { createAbortController } from './utils/abortController.js';
@@ -152,13 +152,14 @@ export class QueryEngine {
         }
         const checkpoints = await this.threadStore.readCheckpoints(this.threadMetadata.threadId);
         const compactions = await this.threadStore.readCompactions(this.threadMetadata.threadId);
+        const model = resolveDefaultModel(this.effectiveConfig);
+        const { contextOptions } = this.contextOptionsForModel(model);
         const context = buildThreadContext({
             messages: this.persistedMessages,
             checkpoints,
             compactions,
-            options: this.options.context,
+            options: contextOptions,
         });
-        const model = resolveDefaultModel(this.effectiveConfig);
         const tokenBudget = buildTokenBudgetContext({
             messages: context.initialMessages,
             model,
@@ -206,6 +207,24 @@ export class QueryEngine {
             contextNotes: context.contextNotes,
         });
     }
+    contextOptionsForModel(model) {
+        const tokenBudgetPlan = createTokenBudgetPlan({
+            messages: [],
+            model,
+            config: this.effectiveConfig,
+            options: this.options.tokenBudget,
+            reserveOutputTokens: this.options.maxTokens,
+        });
+        return {
+            tokenBudgetPlan,
+            contextOptions: {
+                ...(this.options.context ?? {}),
+                ...(this.options.context?.maxContextChars === undefined
+                    ? { maxContextChars: tokenBudgetPlan.maxInputTokens * tokenBudgetPlan.charsPerToken }
+                    : {}),
+            },
+        };
+    }
     runPreparedTurn(prompt) {
         if (!this.context || !this.agentSession) {
             throw new Error('QueryEngine failed to prepare turn execution');
@@ -226,11 +245,13 @@ export class QueryEngine {
         if (this.options.autoCompact?.enabled === false || this.consecutiveAutoCompactFailures >= maxFailures)
             return;
         const compactions = await this.threadStore.readCompactions(this.threadMetadata.threadId);
+        const model = resolveDefaultModel(this.effectiveConfig);
+        const { contextOptions } = this.contextOptionsForModel(model);
         const decision = shouldAutoCompactThread({
             messages: this.persistedMessages,
             compactions,
             pendingPrompt: prompt,
-            context: this.options.context,
+            context: contextOptions,
             autoCompact: this.options.autoCompact,
         });
         if (!decision.shouldCompact)
@@ -243,7 +264,7 @@ export class QueryEngine {
                 config: this.effectiveConfig,
                 system: this.options.system,
                 fetch: this.options.fetch,
-                context: this.options.context,
+                context: contextOptions,
                 trigger: 'auto',
                 reason: 'context_limit',
                 phase: 'pre_turn',
@@ -265,6 +286,8 @@ export class QueryEngine {
         if (toolAlreadyRan)
             return false;
         try {
+            const model = resolveDefaultModel(this.effectiveConfig);
+            const { contextOptions } = this.contextOptionsForModel(model);
             await compactThreadHistory({
                 store: this.threadStore,
                 threadId: this.threadMetadata.threadId,
@@ -272,7 +295,7 @@ export class QueryEngine {
                 config: this.effectiveConfig,
                 system: this.options.system,
                 fetch: this.options.fetch,
-                context: this.options.context,
+                context: contextOptions,
                 trigger: 'auto',
                 reason: 'retry_after_failure',
                 phase: 'retry',
