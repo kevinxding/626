@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { previewText } from '../events/index.js';
@@ -10,6 +11,13 @@ const CHECKPOINTS_FILE = 'checkpoints.jsonl';
 const COMPACTIONS_FILE = 'compactions.jsonl';
 const RUNS_FILE = 'runs.jsonl';
 const GOAL_FILE = 'goal.json';
+const MEDIA_DIR = 'media';
+const MEDIA_MANIFEST_SUFFIX = '.json';
+const MEDIA_DATA_SUFFIX = '.bin';
+export const PANDO_MEDIA_SCHEME = 'pando-media://';
+const MAX_DECODED_MEDIA_BYTES = 6 * 1024 * 1024;
+const MAX_ENCODED_MEDIA_BYTES = 8 * 1024 * 1024;
+const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 export class LocalThreadStore {
     workspaceRoot;
     root;
@@ -33,6 +41,8 @@ export class LocalThreadStore {
             updatedAtMs: now,
             model: input.model,
             permissions: input.permissions,
+            projectId: input.projectId,
+            projectName: input.projectName,
             parentThreadId: input.parentThreadId,
             branchFromEventId: input.branchFromEventId,
             goalId: input.goalId,
@@ -248,6 +258,101 @@ export class LocalThreadStore {
     async readMessages(threadId) {
         return readJsonLines(this.filePath(threadId, MESSAGES_FILE));
     }
+    async writeMediaDataUrl(threadId, input) {
+        const parsed = parseDataUrl(input.dataUrl ?? input.url);
+        if (!IMAGE_MIME_TYPES.has(parsed.mime)) {
+            throw new Error(`Unsupported media type: ${parsed.mime}`);
+        }
+        return this.writeMediaBuffer(threadId, {
+            buffer: parsed.buffer,
+            mime: parsed.mime,
+            filename: input.filename,
+            source: input.source ?? 'upload',
+        });
+    }
+    async importMediaPath(threadId, filePath, input = {}) {
+        const buffer = await readFile(filePath);
+        const mime = normalizeMime(input.mime) ?? inferMimeFromPath(filePath);
+        if (!IMAGE_MIME_TYPES.has(mime)) {
+            throw new Error(`Unsupported media type: ${mime}`);
+        }
+        return this.writeMediaBuffer(threadId, {
+            buffer,
+            mime,
+            filename: input.filename ?? filePath.split(/[\\/]/).pop(),
+            source: input.source ?? 'tool',
+        });
+    }
+    async writeMediaBuffer(threadId, input) {
+        if (input.buffer.byteLength > MAX_DECODED_MEDIA_BYTES) {
+            throw new Error(`Media file is too large: ${input.buffer.byteLength} bytes`);
+        }
+        const mediaId = `media_${Date.now()}_${shortId()}`;
+        const dir = this.mediaPath(threadId);
+        await mkdir(dir, { recursive: true });
+        const dataFilename = `${mediaId}${MEDIA_DATA_SUFFIX}`;
+        await writeFile(join(dir, dataFilename), input.buffer);
+        const manifest = {
+            mediaId,
+            filename: safeFilename(input.filename) ?? defaultMediaFilename(mediaId, input.mime),
+            mime: input.mime,
+            sizeBytes: input.buffer.byteLength,
+            source: input.source,
+            dataFilename,
+            createdAtMs: Date.now(),
+        };
+        await writeJsonFile(join(dir, `${mediaId}${MEDIA_MANIFEST_SUFFIX}`), manifest);
+        return {
+            type: 'file',
+            mediaId,
+            url: `${PANDO_MEDIA_SCHEME}${mediaId}`,
+            filename: manifest.filename,
+            mime: manifest.mime,
+            sizeBytes: manifest.sizeBytes,
+            source: manifest.source,
+        };
+    }
+    async readMedia(threadId, mediaId) {
+        const safeMediaId = sanitizeMediaId(mediaId);
+        const dir = this.mediaPath(threadId);
+        const manifest = JSON.parse(await readFile(join(dir, `${safeMediaId}${MEDIA_MANIFEST_SUFFIX}`), 'utf8'));
+        const dataFilename = safeFilename(manifest.dataFilename) ?? `${safeMediaId}${MEDIA_DATA_SUFFIX}`;
+        const buffer = await readFile(join(dir, dataFilename));
+        return {
+            mediaId: safeMediaId,
+            filename: safeFilename(manifest.filename) ?? defaultMediaFilename(safeMediaId, manifest.mime),
+            mime: normalizeMime(manifest.mime) ?? 'application/octet-stream',
+            sizeBytes: buffer.byteLength,
+            source: typeof manifest.source === 'string' ? manifest.source : 'upload',
+            buffer,
+        };
+    }
+    async materializeMessageMedia(threadId, message) {
+        if (!Array.isArray(message.parts))
+            return message;
+        const parts = await Promise.all(message.parts.map(async (part) => {
+            if (!part || part.type !== 'file')
+                return part;
+            const mediaId = typeof part.mediaId === 'string'
+                ? part.mediaId
+                : typeof part.url === 'string' && part.url.startsWith(PANDO_MEDIA_SCHEME)
+                    ? part.url.slice(PANDO_MEDIA_SCHEME.length)
+                    : undefined;
+            if (!mediaId)
+                return part;
+            const media = await this.readMedia(threadId, mediaId);
+            return {
+                ...part,
+                mediaId,
+                filename: part.filename ?? media.filename,
+                mime: part.mime ?? media.mime,
+                sizeBytes: part.sizeBytes ?? media.sizeBytes,
+                url: bufferToDataUrl(media.buffer, media.mime),
+                persistedUrl: `${PANDO_MEDIA_SCHEME}${mediaId}`,
+            };
+        }));
+        return { ...message, parts };
+    }
     async readEvents(threadId) {
         return readJsonLines(this.filePath(threadId, EVENTS_FILE));
     }
@@ -334,6 +439,9 @@ export class LocalThreadStore {
     filePath(threadId, filename) {
         return join(this.threadPath(threadId), filename);
     }
+    mediaPath(threadId) {
+        return join(this.threadPath(threadId), MEDIA_DIR);
+    }
     async touch(threadId) {
         const metadata = await this.readMetadata(threadId);
         await this.writeMetadata({
@@ -341,6 +449,78 @@ export class LocalThreadStore {
             updatedAtMs: Date.now(),
         });
     }
+}
+export function isPandoMediaUrl(value) {
+    return typeof value === 'string' && value.startsWith(PANDO_MEDIA_SCHEME);
+}
+export function bufferToDataUrl(buffer, mime) {
+    return `data:${mime};base64,${buffer.toString('base64')}`;
+}
+function parseDataUrl(value) {
+    if (typeof value !== 'string' || !value.startsWith('data:')) {
+        throw new Error('Media part must use a data URL');
+    }
+    if (value.length > MAX_ENCODED_MEDIA_BYTES) {
+        throw new Error(`Encoded media is too large: ${value.length} bytes`);
+    }
+    const match = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(value);
+    if (!match) {
+        throw new Error('Invalid data URL media part');
+    }
+    const mime = normalizeMime(match[1]);
+    if (!mime) {
+        throw new Error('Media MIME type is required');
+    }
+    const body = match[3] ?? '';
+    const buffer = match[2] ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'utf8');
+    if (buffer.byteLength > MAX_DECODED_MEDIA_BYTES) {
+        throw new Error(`Media file is too large: ${buffer.byteLength} bytes`);
+    }
+    return { mime, buffer };
+}
+function normalizeMime(value) {
+    if (typeof value !== 'string')
+        return undefined;
+    const normalized = value.trim().toLowerCase();
+    return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(normalized) ? normalized : undefined;
+}
+function inferMimeFromPath(filePath) {
+    const lower = String(filePath).toLowerCase();
+    if (lower.endsWith('.png'))
+        return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+        return 'image/jpeg';
+    if (lower.endsWith('.webp'))
+        return 'image/webp';
+    if (lower.endsWith('.gif'))
+        return 'image/gif';
+    return 'application/octet-stream';
+}
+function sanitizeMediaId(mediaId) {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(mediaId))) {
+        throw new Error(`Invalid mediaId: ${mediaId}`);
+    }
+    return String(mediaId);
+}
+function safeFilename(value) {
+    if (typeof value !== 'string')
+        return undefined;
+    const basename = value.split(/[\\/]/).pop()?.trim();
+    if (!basename || basename === '.' || basename === '..')
+        return undefined;
+    return basename.replace(/[<>:"|?*\x00-\x1F]/g, '_');
+}
+function defaultMediaFilename(mediaId, mime) {
+    const ext = mime === 'image/png'
+        ? 'png'
+        : mime === 'image/jpeg'
+            ? 'jpg'
+            : mime === 'image/webp'
+                ? 'webp'
+                : mime === 'image/gif'
+                    ? 'gif'
+                    : 'bin';
+    return `${mediaId}.${ext}`;
 }
 function normalizeThreadGoal(value, fallbackThreadId) {
     const status = normalizeGoalStatus(value.status);

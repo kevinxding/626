@@ -248,7 +248,25 @@ function createRectangle(messages, startIndex, endIndex) {
 }
 function estimateMessage(message) {
     const toolCalls = message.toolCalls?.length ? JSON.stringify(message.toolCalls).length : 0;
-    return message.role.length + message.content.length + (message.toolCallId?.length ?? 0) + toolCalls + 16;
+    return message.role.length + estimateContent(message.content) + estimateParts(message.parts) + (message.toolCallId?.length ?? 0) + toolCalls + 16;
+}
+function estimateContent(content) {
+    if (typeof content === 'string')
+        return content.length;
+    if (!Array.isArray(content))
+        return 0;
+    return estimateParts(content);
+}
+function estimateParts(parts) {
+    if (!Array.isArray(parts))
+        return 0;
+    return parts.reduce((total, part) => {
+        if (part?.type === 'text')
+            return total + String(part.text ?? '').length;
+        if (part?.type === 'file')
+            return total + 1024 + Math.ceil(Number(part.sizeBytes ?? 0) / 4096);
+        return total;
+    }, 0);
 }
 function truncateText(value, maxChars) {
     if (value.length <= maxChars)

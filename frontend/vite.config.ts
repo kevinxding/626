@@ -8,6 +8,19 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) return 'react'
+            if (id.includes('node_modules/react-markdown') || id.includes('node_modules/remark-gfm')) return 'markdown'
+            if (id.includes('node_modules/framer-motion')) return 'motion'
+            if (id.includes('node_modules/lucide-react')) return 'icons'
+            if (id.includes('node_modules')) return 'vendor'
+          },
+        },
+      },
+    },
     server: apiTarget
       ? {
           proxy: {
@@ -15,6 +28,7 @@ export default defineConfig(({ mode }) => {
               target: apiTarget,
               changeOrigin: true,
               secure: false,
+              ws: true,
             },
           },
         }

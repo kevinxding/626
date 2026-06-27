@@ -12,18 +12,28 @@ export async function connectConfiguredMcpServers(config, options = {}) {
             type: 'mcp_server_started',
             serverName,
             command: serverConfig.command,
+            cwd: serverConfig.cwd,
         });
         const client = new StdioMcpClient(serverName, serverConfig);
         try {
             const serverInfo = await client.connect();
             const tools = await client.listTools();
-            const resources = await safeListResources(client);
+            const resourceListing = await listResourcesWithError(client);
+            if (resourceListing.error) {
+                await options.emitEvent?.({
+                    ...eventBase({ sessionId: options.sessionId ?? 'mcp' }, 'mcp_resources_failed'),
+                    type: 'mcp_resources_failed',
+                    serverName,
+                    message: resourceListing.error,
+                });
+            }
             connections.push({
                 serverName,
                 status: 'connected',
                 serverInfo,
                 tools,
-                resources,
+                resources: resourceListing.resources,
+                resourceError: resourceListing.error,
                 client,
             });
             await options.emitEvent?.({
@@ -75,6 +85,7 @@ export function summarizeMcpConnections(connections) {
         tools: connection.tools,
         resourceCount: connection.resources?.length ?? 0,
         resources: connection.resources ?? [],
+        resourceError: connection.resourceError,
         error: connection.error,
     }));
 }
@@ -89,18 +100,25 @@ export function formatMcpReport(connections) {
         }
         if (connection.error)
             lines.push(`  error: ${connection.error}`);
+        if (connection.resourceError)
+            lines.push(`  resource error: ${connection.resourceError}`);
         if (connection.tools.length)
             lines.push(`  tools: ${connection.tools.map(tool => tool.name).join(', ')}`);
     }
     lines.push('');
     return lines.join('\n');
 }
-async function safeListResources(client) {
+async function listResourcesWithError(client) {
     try {
-        return await client.listResources();
+        return {
+            resources: await client.listResources(),
+        };
     }
-    catch {
-        return [];
+    catch (error) {
+        return {
+            resources: [],
+            error: errorMessage(error),
+        };
     }
 }
 function createMcpToolDefinition(serverName, tool, client) {

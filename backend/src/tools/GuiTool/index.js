@@ -4,7 +4,7 @@ import { runGuiAction } from '../../services/gui/index.js';
 import { GuiRuntime } from '../../core/gui/index.js';
 export const GuiTool = {
     name: 'gui_action',
-    description: 'Run a verified GUI action through UIA, visual fallback, and screenshot validation.',
+    description: 'Run a verified GUI action through an explicit UIA or visual method policy and screenshot validation.',
     safety: 'gui_write',
     inputSchema: {
         type: 'object',
@@ -82,6 +82,13 @@ export const GuiTool = {
             coordinateSpace: {
                 type: 'string',
                 enum: ['screen', 'image', 'foreground_window'],
+            },
+            method: {
+                type: 'string',
+                enum: ['uia', 'visual'],
+            },
+            allowMethodFallback: {
+                type: 'boolean',
             },
             button: {
                 type: 'string',
@@ -199,6 +206,9 @@ export const GuiTool = {
                 ok,
                 method: record.result?.method,
                 fallbackUsed: Boolean(record.result?.fallbackUsed),
+                fallbackAvailable: Boolean(record.result?.fallbackAvailable),
+                methodPolicy: record.result?.methodPolicy,
+                attempts: record.result?.attempts,
                 message: record.verification?.message ?? record.result?.message ?? record.state,
                 screenshotPath: record.verification?.screenshotRef ?? record.result?.screenshotRef ?? record.result?.screenshotPath,
                 failureClass: record.result?.failureClass ?? record.verification?.reasonCode,
@@ -225,6 +235,8 @@ export const GuiTool = {
                 ok: result.ok,
                 screenshotPath: result.screenshotPath,
                 message: result.ok ? 'GUI verification completed.' : result.message,
+                methodPolicy: result.methodPolicy,
+                attempts: result.attempts,
                 audit: result.audit,
             });
         }
@@ -236,6 +248,9 @@ export const GuiTool = {
                 method: result.method,
                 message: result.message,
                 failureClass: result.failureClass,
+                fallbackAvailable: Boolean(result.fallbackAvailable),
+                methodPolicy: result.methodPolicy,
+                attempts: result.attempts,
                 audit: result.audit,
             });
         }
@@ -246,6 +261,9 @@ export const GuiTool = {
             ok: result.ok,
             method: result.method,
             fallbackUsed: Boolean(result.fallbackUsed),
+            fallbackAvailable: Boolean(result.fallbackAvailable),
+            methodPolicy: result.methodPolicy,
+            attempts: result.attempts,
             message: result.message,
             screenshotPath: result.screenshotPath,
             failureClass: result.failureClass,
@@ -266,6 +284,9 @@ export const GuiTool = {
                 metadata: {
                     method: result.method,
                     fallbackUsed: Boolean(result.fallbackUsed),
+                    fallbackAvailable: Boolean(result.fallbackAvailable),
+                    methodPolicy: result.methodPolicy,
+                    attempts: result.attempts,
                     failureClass: result.failureClass,
                     audit: result.audit,
                 },
@@ -289,6 +310,8 @@ function normalizeGuiActionRequest(input) {
         x: typeof input.x === 'number' ? input.x : undefined,
         y: typeof input.y === 'number' ? input.y : undefined,
         coordinateSpace: isCoordinateSpace(input.coordinateSpace) ? input.coordinateSpace : undefined,
+        method: isGuiMethod(input.method) ? input.method : undefined,
+        allowMethodFallback: typeof input.allowMethodFallback === 'boolean' ? input.allowMethodFallback : undefined,
         button: isButton(input.button) ? input.button : undefined,
         clicks: typeof input.clicks === 'number' ? input.clicks : undefined,
         direction: isDirection(input.direction) ? input.direction : undefined,
@@ -349,6 +372,9 @@ function normalizeRegion(value) {
 }
 function isCoordinateSpace(value) {
     return value === 'screen' || value === 'image' || value === 'foreground_window';
+}
+function isGuiMethod(value) {
+    return value === 'uia' || value === 'visual';
 }
 function isButton(value) {
     return value === 'left' || value === 'right' || value === 'middle';

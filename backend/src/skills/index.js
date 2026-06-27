@@ -19,11 +19,14 @@ export class LocalSkillStore {
                     if (!(await safeIsDirectory(skillPath.absolutePath)))
                         continue;
                     const instructionPath = join(skillPath.absolutePath, 'SKILL.md');
+                    const hasInstructions = await existsFile(instructionPath);
+                    const metadata = hasInstructions ? await readSkillMetadata(instructionPath) : {};
                     skills.push({
                         skillId: entry,
-                        name: entry,
+                        name: metadata.name ?? entry,
+                        description: metadata.description,
                         path: skillPath.relativePath,
-                        hasInstructions: await existsFile(instructionPath),
+                        hasInstructions,
                     });
                 }
             }
@@ -42,8 +45,10 @@ export class LocalSkillStore {
             const skillPath = resolveWorkspacePath(this.context, summary.path);
             const instructionPath = join(skillPath.absolutePath, 'SKILL.md');
             const text = await readFile(instructionPath, 'utf8');
+            const metadata = parseSkillMetadata(text);
             return {
                 ...summary,
+                ...metadata,
                 instructions: text.length > maxChars ? `${text.slice(0, maxChars)}\n[truncated ${text.length - maxChars} chars]` : text,
             };
         }
@@ -76,6 +81,43 @@ async function existsFile(path) {
     catch {
         return false;
     }
+}
+async function readSkillMetadata(path) {
+    try {
+        return parseSkillMetadata(await readFile(path, 'utf8'));
+    }
+    catch {
+        return {};
+    }
+}
+function parseSkillMetadata(text) {
+    if (!text.startsWith('---\n') && !text.startsWith('---\r\n'))
+        return {};
+    const newline = text.startsWith('---\r\n') ? '\r\n' : '\n';
+    const end = text.indexOf(`${newline}---${newline}`, 4);
+    if (end === -1)
+        return {};
+    const metadata = {};
+    const frontmatter = text.slice(4, end);
+    for (const line of frontmatter.split(/\r?\n/)) {
+        const match = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(line);
+        if (!match)
+            continue;
+        const key = match[1];
+        if (key !== 'name' && key !== 'description')
+            continue;
+        const value = parseFrontmatterString(match[2]);
+        if (value)
+            metadata[key] = value;
+    }
+    return metadata;
+}
+function parseFrontmatterString(value) {
+    const trimmed = value.trim();
+    if (!trimmed)
+        return undefined;
+    const quoted = /^["'](.*)["']$/.exec(trimmed);
+    return quoted ? quoted[1] : trimmed;
 }
 async function safeIsDirectory(path) {
     try {

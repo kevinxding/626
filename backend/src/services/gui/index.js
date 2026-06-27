@@ -29,22 +29,114 @@ export async function runGuiAction(request, backend) {
             failureClass: 'backend_missing',
         };
     }
-    const uiaResult = shouldSkipUia(request.action) ? undefined : backend.uiaAction ? await backend.uiaAction(request) : undefined;
-    if (uiaResult?.ok)
-        return await withVerification(request, backend, toGuiResult('uia', uiaResult, false));
-    const visualResult = backend.visualAction ? await backend.visualAction(request) : undefined;
-    if (visualResult?.ok) {
-        const method = visualResult.method && visualResult.method !== 'none' ? visualResult.method : 'visual';
-        return await withVerification(request, backend, toGuiResult(method, visualResult, Boolean(uiaResult)));
+    const plan = createGuiMethodPlan(request, backend);
+    if (!plan.methods.length) {
+        return {
+            ok: false,
+            method: plan.requestedMethod ?? 'none',
+            message: plan.message ?? 'No GUI action method is available.',
+            failureClass: plan.failureClass ?? 'action_method_missing',
+            methodPolicy: plan.policy,
+            attempts: [],
+        };
     }
+    const attempts = [];
+    for (const method of plan.methods) {
+        const result = await runGuiMethod(method, request, backend);
+        attempts.push(toGuiAttempt(method, result));
+        if (result.ok) {
+            const reportedMethod = reportedGuiMethod(method, result);
+            return await withVerification(request, backend, toGuiResult(
+                reportedMethod,
+                result,
+                attempts.length > 1,
+                attempts,
+                plan.policy,
+                plan.fallbackAvailable,
+            ));
+        }
+    }
+    const lastAttempt = attempts[attempts.length - 1];
+    const fallbackBlocked = plan.fallbackAvailable && !request.allowMethodFallback;
     return {
         ok: false,
-        method: visualResult?.method ?? (visualResult ? 'visual' : uiaResult ? 'uia' : 'none'),
-        message: visualResult?.message ?? uiaResult?.message ?? 'No GUI action method is available.',
-        failureClass: visualResult?.failureClass ?? uiaResult?.failureClass ?? 'action_method_missing',
-        fallbackUsed: Boolean(uiaResult && visualResult),
-        screenshotPath: visualResult?.screenshotPath ?? uiaResult?.screenshotPath,
+        method: lastAttempt?.method ?? plan.methods[0] ?? 'none',
+        message: `${lastAttempt?.message ?? 'GUI action method failed.'}${fallbackBlocked ? ' Fallback method visual is available but allowMethodFallback was not enabled.' : ''}`,
+        failureClass: lastAttempt?.failureClass ?? 'action_method_failed',
+        fallbackUsed: attempts.length > 1,
+        fallbackAvailable: plan.fallbackAvailable,
+        methodPolicy: plan.policy,
+        attempts,
+        screenshotPath: lastAttempt?.screenshotPath,
     };
+}
+function createGuiMethodPlan(request, backend) {
+    const requestedMethod = normalizeGuiMethod(request.method);
+    if (requestedMethod) {
+        return methodAvailable(requestedMethod, backend)
+            ? {
+                methods: [requestedMethod],
+                policy: `explicit_${requestedMethod}`,
+                requestedMethod,
+                fallbackAvailable: false,
+            }
+            : {
+                methods: [],
+                policy: `explicit_${requestedMethod}`,
+                requestedMethod,
+                message: `Requested GUI method is not available: ${requestedMethod}`,
+                failureClass: 'method_unavailable',
+                fallbackAvailable: false,
+            };
+    }
+    const visualOnly = shouldSkipUia(request.action);
+    const primary = visualOnly
+        ? backend.visualAction ? 'visual' : undefined
+        : backend.uiaAction ? 'uia' : backend.visualAction ? 'visual' : undefined;
+    if (!primary) {
+        return {
+            methods: [],
+            policy: 'auto_primary_only',
+            message: 'No GUI action method is available.',
+            failureClass: 'action_method_missing',
+            fallbackAvailable: false,
+        };
+    }
+    const fallbackAvailable = primary === 'uia' && Boolean(backend.visualAction);
+    const methods = [primary];
+    if (request.allowMethodFallback && fallbackAvailable)
+        methods.push('visual');
+    return {
+        methods,
+        policy: request.allowMethodFallback ? 'auto_with_explicit_fallback' : 'auto_primary_only',
+        fallbackAvailable,
+    };
+}
+function normalizeGuiMethod(value) {
+    return value === 'uia' || value === 'visual' ? value : undefined;
+}
+function methodAvailable(method, backend) {
+    return method === 'uia' ? Boolean(backend.uiaAction) : Boolean(backend.visualAction);
+}
+async function runGuiMethod(method, request, backend) {
+    if (method === 'uia')
+        return backend.uiaAction ? backend.uiaAction(request) : unavailable('UIA');
+    return backend.visualAction ? backend.visualAction(request) : unavailable('visual');
+}
+function toGuiAttempt(method, result) {
+    return {
+        requestedMethod: method,
+        method: reportedGuiMethod(method, result),
+        ok: Boolean(result.ok),
+        message: result.message,
+        failureClass: result.failureClass,
+        screenshotPath: result.screenshotPath,
+    };
+}
+function reportedGuiMethod(method, result) {
+    if (method === 'uia')
+        return 'uia';
+    return result.method && result.method !== 'none' ? result.method : 'visual';
 }
 export function diagnoseGuiBackend(backend) {
     const methods = {
@@ -223,13 +315,16 @@ async function withVerification(request, backend, result) {
         audit: mergeGuiAudits(result.audit, verification.audit),
     };
 }
-function toGuiResult(method, result, fallbackUsed) {
+function toGuiResult(method, result, fallbackUsed, attempts, methodPolicy, fallbackAvailable) {
     return {
         ok: result.ok,
         method,
         message: result.message ?? `${method} action completed.`,
         screenshotPath: result.screenshotPath,
         fallbackUsed,
+        fallbackAvailable,
+        methodPolicy,
+        attempts,
         failureClass: result.failureClass,
         audit: result.audit,
     };

@@ -81,6 +81,8 @@ export function formatEventForTerminal(event) {
             return `mcp starting: ${event.serverName}`;
         case 'mcp_server_connected':
             return `mcp connected: ${event.serverName} (${event.toolCount} tool(s))`;
+        case 'mcp_resources_failed':
+            return `mcp resources failed: ${event.serverName}: ${event.message}`;
         case 'mcp_server_failed':
             return `mcp failed: ${event.serverName}: ${event.message}`;
         case 'gui_action_started':

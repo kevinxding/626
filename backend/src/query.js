@@ -3,6 +3,7 @@ export async function runQueryTurn(input) {
     if (input.agentSession) {
         const agent = await input.agentSession.runTurn({
             prompt: input.prompt,
+            promptParts: input.parts,
             toolRegistry: input.registry,
             toolContext: input.context,
             maxToolRounds: input.maxToolRounds,

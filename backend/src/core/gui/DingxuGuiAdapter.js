@@ -59,25 +59,27 @@ export class MockGuiAdapter {
         return {
             observationId: createGuiObservationId(now),
             createdAtMs: now,
-            summary: 'Mock GUI observation.',
-            source: 'mock',
-            confidence: 1,
+            summary: 'GUI backend is not configured.',
+            source: 'unavailable',
+            confidence: 0,
         };
     }
     async act(action) {
         return {
-            ok: true,
-            method: 'mock',
-            message: `Mock GUI action completed: ${action.action}`,
+            ok: false,
+            method: 'none',
+            message: `GUI backend is not configured for action: ${action.action}`,
+            failureClass: 'backend_missing',
         };
     }
     async verify() {
         return {
-            ok: true,
-            status: 'passed',
-            message: 'Mock GUI verification completed.',
-            visualChange: 'changed',
-            confidence: 1,
+            ok: false,
+            status: 'inconclusive',
+            message: 'GUI backend is not configured.',
+            visualChange: 'unknown',
+            confidence: 0,
+            reasonCode: 'backend_missing',
         };
     }
 }

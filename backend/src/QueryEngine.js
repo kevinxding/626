@@ -25,6 +25,7 @@ export class QueryEngine {
     lastContextStats;
     writeAheadUserMessage;
     activePrompt;
+    activePromptParts;
     initializePromise;
     inProgressToolUseIds = new Set();
     abortController;
@@ -35,18 +36,19 @@ export class QueryEngine {
         this.maxToolRounds = options.maxToolRounds;
         this.abortController = createAbortController();
     }
-    async submitMessage(prompt) {
+    async submitMessage(prompt, input = {}) {
         await this.ensureInitialized();
         if (!this.context || !this.threadStore || !this.threadMetadata) {
             throw new Error('QueryEngine failed to initialize');
         }
         this.writeAheadUserMessage = undefined;
         this.activePrompt = prompt;
+        this.activePromptParts = Array.isArray(input.parts) ? input.parts : undefined;
         const run = await this.startRun(prompt);
         if (this.context)
             this.context.runId = run.runId;
         if (this.options.persistUserMessage !== false) {
-            await this.persistWriteAheadUserMessage(prompt);
+            await this.persistWriteAheadUserMessage(prompt, this.activePromptParts);
         }
         let output;
         try {
@@ -57,7 +59,7 @@ export class QueryEngine {
             }
             this.mutableMessages.push(prompt);
             const eventStartIndex = this.events().length;
-            output = await this.runPreparedTurn(prompt);
+            output = await this.runPreparedTurn(prompt, this.activePromptParts);
             await this.persistTurn(output);
             await this.completeRun(run, output);
             return output;
@@ -69,7 +71,7 @@ export class QueryEngine {
                 if (await this.maybeReactiveCompactAndRetry(prompt, error, startIndex)) {
                     if (!this.agentSession)
                         throw new Error('QueryEngine failed to prepare an agent session after compaction');
-                    output = await this.runPreparedTurn(prompt);
+                    output = await this.runPreparedTurn(prompt, this.activePromptParts);
                     await this.persistTurn(output);
                     await this.completeRun(run, output);
                     return output;
@@ -169,10 +171,10 @@ export class QueryEngine {
             options: this.options.tokenBudget,
             reserveOutputTokens: this.options.maxTokens,
         });
-        const initialMessages = [
+        const initialMessages = await this.materializeMessages([
             ...(tokenBudget.message ? [tokenBudget.message] : []),
             ...context.initialMessages,
-        ];
+        ]);
         this.lastContextStats = {
             ...context.stats,
             tokenBudget: tokenBudget.stats,
@@ -225,12 +227,16 @@ export class QueryEngine {
             },
         };
     }
-    runPreparedTurn(prompt) {
+    async runPreparedTurn(prompt, parts) {
         if (!this.context || !this.agentSession) {
             throw new Error('QueryEngine failed to prepare turn execution');
         }
+        const materializedParts = Array.isArray(parts)
+            ? (await this.materializeMessages([{ role: 'user', content: prompt, parts }]))[0]?.parts
+            : undefined;
         return runQueryTurn({
             prompt,
+            parts: materializedParts,
             registry: this.registry,
             context: this.context,
             agentSession: this.agentSession,
@@ -465,13 +471,19 @@ export class QueryEngine {
             approvalRequestCount: 0,
         };
     }
-    async persistWriteAheadUserMessage(prompt) {
+    async materializeMessages(messages) {
+        if (!this.threadStore || !this.threadMetadata)
+            return messages;
+        return Promise.all(messages.map(message => this.threadStore.materializeMessageMedia(this.threadMetadata.threadId, message)));
+    }
+    async persistWriteAheadUserMessage(prompt, parts) {
         if (!this.threadStore || !this.threadMetadata)
             return;
         const message = {
             id: createMessageId(),
             role: 'user',
             content: prompt,
+            ...(Array.isArray(parts) && parts.length ? { parts } : {}),
             createdAtMs: Date.now(),
             status: 'submitted',
         };
@@ -539,6 +551,7 @@ export class QueryEngine {
         this.persistedMessages = [...this.persistedMessages, ...newMessages, assistantMessage];
         await this.appendMessages(this.threadMetadata.threadId, messagesToAppend);
         this.writeAheadUserMessage = undefined;
+        this.activePromptParts = undefined;
         this.threadMetadata = await this.threadStore.readMetadata(this.threadMetadata.threadId);
     }
     async persistTurn(output) {
@@ -549,6 +562,7 @@ export class QueryEngine {
         this.persistedMessages = [...this.persistedMessages, ...newMessages];
         await this.appendMessages(this.threadMetadata.threadId, messagesToAppend);
         this.writeAheadUserMessage = undefined;
+        this.activePromptParts = undefined;
         await this.threadStore.appendCheckpoint(this.threadMetadata.threadId, this.threadStore.createCheckpoint({
             metadata: this.threadMetadata,
             turnId: latestTurnId(this.events()),

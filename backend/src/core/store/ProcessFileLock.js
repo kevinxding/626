@@ -68,7 +68,8 @@ export class ProcessFileLock {
         if (!(await exists(this.lockPath)))
             return true;
         const current = await this.readLockRecord().catch(() => undefined);
-        const createdAtMs = current?.createdAtMs ?? Date.now();
+        const lockStats = await stat(this.lockPath).catch(() => undefined);
+        const createdAtMs = current?.createdAtMs ?? lockStats?.mtimeMs ?? lockStats?.ctimeMs ?? Date.now();
         if (Date.now() - createdAtMs < staleMs)
             return false;
         await writeFile(`${this.lockPath}.stale-${Date.now()}`, `${JSON.stringify({ staleTakenOverAtMs: Date.now(), previous: current }, null, 2)}\n`, 'utf8');

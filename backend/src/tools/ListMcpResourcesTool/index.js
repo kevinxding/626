@@ -23,11 +23,20 @@ export function createListMcpResourcesTool(getConnections) {
                     .filter(connection => connection.status === 'connected')
                     .filter(connection => !serverName || connection.serverName === serverName)
                     .flatMap(connection => (connection.resources ?? []).map(resource => ({
-                    serverName: connection.serverName,
-                    ...resource,
-                })));
-                return createTextResult(toolUse.id, JSON.stringify({ resources, count: resources.length }, null, 2), true, {
+                        serverName: connection.serverName,
+                        ...resource,
+                    })));
+                const errors = getConnections()
+                    .filter(connection => connection.status === 'connected')
+                    .filter(connection => !serverName || connection.serverName === serverName)
+                    .filter(connection => Boolean(connection.resourceError))
+                    .map(connection => ({
+                        serverName: connection.serverName,
+                        message: connection.resourceError,
+                    }));
+                return createTextResult(toolUse.id, JSON.stringify({ resources, errors, count: resources.length }, null, 2), true, {
                     resourceCount: resources.length,
+                    resourceErrorCount: errors.length,
                 });
             }
             catch (error) {

@@ -65,10 +65,30 @@ function buildMessage(message) {
     }
     return compactObject({
         role: message.role,
-        content: message.content,
+        content: buildContent(message),
         name: message.name,
         tool_calls: buildToolCalls(message.toolCalls),
     });
+}
+function buildContent(message) {
+    const parts = Array.isArray(message.parts) ? message.parts : Array.isArray(message.content) ? message.content : undefined;
+    if (!parts?.length)
+        return message.content;
+    const content = [];
+    for (const part of parts) {
+        if (!part || typeof part !== 'object')
+            continue;
+        if (part.type === 'text' && typeof part.text === 'string' && part.text) {
+            content.push({ type: 'text', text: part.text });
+        }
+        if (part.type === 'file' && isImageMime(part.mime)) {
+            const url = typeof part.url === 'string' ? part.url : typeof part.dataUrl === 'string' ? part.dataUrl : undefined;
+            if (url?.startsWith('data:')) {
+                content.push({ type: 'image_url', image_url: { url } });
+            }
+        }
+    }
+    return content.length ? content : contentToText(parts);
 }
 function buildToolCalls(toolCalls) {
     if (!toolCalls?.length)
@@ -134,9 +154,17 @@ function contentToText(content) {
     if (typeof content === 'string')
         return content;
     return content
-        .filter(part => part.type === 'text')
-        .map(part => part.text)
+        .map(part => {
+        if (part.type === 'text')
+            return part.text;
+        if (part.type === 'file')
+            return `[attached ${part.mime ?? 'file'}: ${part.filename ?? part.mediaId ?? 'media'}]`;
+        return '';
+    })
         .join('');
+}
+function isImageMime(value) {
+    return typeof value === 'string' && value.startsWith('image/');
 }
 function isRecord(value) {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));

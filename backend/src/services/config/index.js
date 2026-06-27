@@ -205,9 +205,11 @@ function validateProjectConfig(config, source) {
         for (const [id, server] of Object.entries(config.mcpServers)) {
             assertRecord(server, `${source}.mcpServers.${id}`);
             assertIdentifier(id, `${source}.mcpServers key`);
+            assertOptionalOneOf(server.type, `${source}.mcpServers.${id}.type`, ['stdio']);
             assertRequiredString(server.command, `${source}.mcpServers.${id}.command`);
             if (server.args !== undefined)
                 assertStringList(server.args, `${source}.mcpServers.${id}.args`);
+            assertOptionalString(server.cwd, `${source}.mcpServers.${id}.cwd`);
             assertOptionalPositiveInteger(server.startupTimeoutSec, `${source}.mcpServers.${id}.startupTimeoutSec`);
             assertOptionalOneOf(server.messageFormat, `${source}.mcpServers.${id}.messageFormat`, [
                 'content-length',

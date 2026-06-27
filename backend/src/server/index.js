@@ -16,8 +16,10 @@ import {
   testProviderConnection as runProviderConnectionTest,
 } from "../services/provider-intelligence/index.js";
 import { closeMcpConnections } from "../services/mcp/index.js";
-import { LocalThreadStore } from "../services/threadStore/index.js";
+import { LocalThreadStore, PANDO_MEDIA_SCHEME } from "../services/threadStore/index.js";
 import { createRuntimeToolRegistry } from "../tools.js";
+import { handleProviderRoutes } from "./providerRoutes.js";
+import { installTerminalSocket } from "./terminalSocket.js";
 
 const backendSrcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const backendRoot = path.resolve(backendSrcRoot, "..");
@@ -28,6 +30,7 @@ const workspaceRoot = process.env.PANDO_WORKSPACE_ROOT?.trim()
 const runtimeDataRoot = path.join(workspaceRoot, ".pandoshare");
 const providerConnectionsPath = path.join(runtimeDataRoot, "provider-connections.json");
 const providerModelMetadataCachePath = path.join(runtimeDataRoot, "models-dev-cache.json");
+const workspaceStatePath = path.join(runtimeDataRoot, "workspace.json");
 const frontendRoot = path.join(workspaceRoot, "frontend");
 const args = readArgs(process.argv.slice(2));
 const host = args.get("--host") ?? "127.0.0.1";
@@ -147,6 +150,91 @@ async function loadConfig(modelId, body = {}) {
   };
 }
 
+async function loadMcpServerSettings() {
+  const projectConfig =
+    (await loadProjectConfig(workspaceRoot, readFileIfExists)) ??
+    (await loadProjectConfig(frontendRoot, readFileIfExists));
+  const config = projectConfig?.config ?? {};
+  const servers = config.mcpServers ?? {};
+  const rows = await Promise.all(
+    Object.entries(servers).map(async ([id, server]) => {
+      const commandCheck = await checkCommand(server.command);
+      const entryCheck = await checkEntryArgument(server.args?.[0]);
+      const status = commandCheck.ok && entryCheck.ok !== false ? "configured" : "missing";
+      return {
+        id,
+        name: id,
+        enabled: true,
+        status,
+        command: server.command,
+        args: Array.isArray(server.args) ? server.args : [],
+        startupTimeoutSec: server.startupTimeoutSec ?? 10,
+        messageFormat: server.messageFormat ?? "content-length",
+        commandCheck,
+        entryCheck,
+      };
+    }),
+  );
+
+  return {
+    configPath: projectConfig?.path,
+    count: rows.length,
+    servers: rows,
+  };
+}
+
+async function checkCommand(command) {
+  const value = String(command ?? "").trim();
+  if (!value) {
+    return { ok: false, kind: "missing", message: "No command configured." };
+  }
+  if (!isPathLike(value)) {
+    return { ok: true, kind: "system-path", command: value, message: "Resolved from PATH when the MCP server starts." };
+  }
+  const resolved = path.isAbsolute(value) ? value : path.resolve(workspaceRoot, value);
+  const exists = await fileExists(resolved);
+  return {
+    ok: exists,
+    kind: path.isAbsolute(value) ? "absolute-path" : "relative-path",
+    command: value,
+    resolvedPath: resolved,
+    message: exists ? "Command path exists." : "Command path was not found.",
+  };
+}
+
+async function checkEntryArgument(argument) {
+  const value = String(argument ?? "").trim();
+  if (!value || !looksLikeLocalEntry(value)) {
+    return { ok: undefined, kind: "none" };
+  }
+  const resolved = path.isAbsolute(value) ? value : path.resolve(workspaceRoot, value);
+  const exists = await fileExists(resolved);
+  return {
+    ok: exists,
+    kind: path.isAbsolute(value) ? "absolute-path" : "relative-path",
+    value,
+    resolvedPath: resolved,
+    message: exists ? "Entry file exists." : "Entry file was not found.",
+  };
+}
+
+function looksLikeLocalEntry(value) {
+  return isPathLike(value) || /\.(?:js|mjs|cjs|py|ts)$/i.test(value);
+}
+
+function isPathLike(value) {
+  return path.isAbsolute(value) || /[\\/]/.test(value);
+}
+
+async function fileExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function sendJson(res, status, data) {
   const body = data === undefined ? "" : JSON.stringify(data);
   res.writeHead(status, {
@@ -198,14 +286,63 @@ function legacyGoalMigrationError() {
   };
 }
 
-function normalizeMessage(message, index) {
+function normalizeMessage(message, index, threadId) {
   const createdAtMs = typeof message.createdAtMs === "number" ? message.createdAtMs : undefined;
+  const parts = normalizeMessagePartsForClient(message.parts, threadId);
   return {
     id: stableMessageNumberId(message, index),
     role: message.role,
     text: message.content ?? "",
     time: formatMessageTime(createdAtMs),
+    ...(typeof message.runId === "string" ? { runId: message.runId } : {}),
+    ...(typeof message.turnId === "string" ? { turnId: message.turnId } : {}),
+    ...(parts.length ? { parts, attachments: attachmentsFromParts(parts) } : {}),
   };
+}
+
+function normalizeMessagePartsForClient(parts, threadId) {
+  if (!Array.isArray(parts)) return [];
+  return parts.flatMap((part) => {
+    if (!part || typeof part !== "object") return [];
+    if (part.type === "text") {
+      const text = typeof part.text === "string" ? part.text : "";
+      return text ? [{ type: "text", text }] : [];
+    }
+    if (part.type === "file") {
+      const mediaId =
+        typeof part.mediaId === "string"
+          ? part.mediaId
+          : typeof part.url === "string" && part.url.startsWith(PANDO_MEDIA_SCHEME)
+            ? part.url.slice(PANDO_MEDIA_SCHEME.length)
+            : undefined;
+      const url = mediaId && threadId ? `/api/threads/${encodeURIComponent(threadId)}/media/${encodeURIComponent(mediaId)}` : part.url;
+      return [
+        {
+          type: "file",
+          mediaId,
+          url,
+          filename: typeof part.filename === "string" ? part.filename : "media",
+          mime: typeof part.mime === "string" ? part.mime : "application/octet-stream",
+          sizeBytes: Number.isFinite(Number(part.sizeBytes)) ? Number(part.sizeBytes) : 0,
+          source: typeof part.source === "string" ? part.source : "upload",
+        },
+      ];
+    }
+    return [];
+  });
+}
+
+function attachmentsFromParts(parts) {
+  return parts
+    .filter((part) => part.type === "file")
+    .map((part) => ({
+      id: part.mediaId ?? part.url ?? part.filename,
+      name: part.filename,
+      size: part.sizeBytes,
+      mimeType: part.mime,
+      previewUrl: part.mime?.startsWith("image/") ? part.url : undefined,
+      path: part.filename,
+    }));
 }
 
 function stableMessageNumberId(message, index) {
@@ -992,7 +1129,13 @@ function positiveInteger(value) {
 function providerCapabilitiesForModel(connection, modelName) {
   const metadata = providerModelMetadata(connection, modelName);
   const contextWindowTokens = positiveInteger(metadata?.contextWindow ?? metadata?.contextWindowTokens);
-  return contextWindowTokens ? { contextWindowTokens } : undefined;
+  const metadataCapabilities = Array.isArray(metadata?.capabilities) ? metadata.capabilities : [];
+  const vision = metadataCapabilities.some((capability) => /vision|image|multimodal/i.test(String(capability)));
+  const capabilities = {
+    ...(contextWindowTokens ? { contextWindowTokens } : {}),
+    ...(vision ? { vision: true } : {}),
+  };
+  return Object.keys(capabilities).length > 0 ? capabilities : undefined;
 }
 
 function providerMetadataForModels(connection, models) {
@@ -1042,15 +1185,237 @@ function findProviderIdForModel(modelName, connections) {
   )?.id;
 }
 
+function createWorkspaceId(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeWorkspaceName(value, fallback) {
+  const text = String(value ?? "").trim();
+  return text || fallback;
+}
+
+function normalizePinnedKind(kind) {
+  if (kind === "project") return "project";
+  if (kind === "conversation" || kind === "chat") return "conversation";
+  return undefined;
+}
+
+function normalizeWorkspaceState(value) {
+  const raw = value && typeof value === "object" ? value : {};
+  const projects = Array.isArray(raw.projects)
+    ? raw.projects
+        .map((project) => {
+          const id = normalizeWorkspaceName(project?.id, "");
+          const name = normalizeWorkspaceName(project?.name ?? project?.title, id);
+          if (!id || !name) return undefined;
+          return {
+            id,
+            name,
+            createdAtMs: Number(project.createdAtMs) || Date.now(),
+            updatedAtMs: Number(project.updatedAtMs) || Date.now(),
+            chatIds: normalizeStringArray(project.chatIds),
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const pinnedItems = Array.isArray(raw.pinnedItems)
+    ? raw.pinnedItems
+        .map((item) => {
+          const kind = normalizePinnedKind(item?.kind);
+          const targetId = normalizeWorkspaceName(item?.targetId ?? item?.sourceId, "");
+          const title = normalizeWorkspaceName(item?.title ?? item?.sourceName, targetId);
+          if (!kind || !targetId) return undefined;
+          return {
+            id: `${kind}:${targetId}`,
+            kind,
+            targetId,
+            title,
+            createdAtMs: Number(item.createdAtMs) || Date.now(),
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  return { version: 1, updatedAtMs: Number(raw.updatedAtMs) || Date.now(), projects, pinnedItems };
+}
+
+async function readWorkspaceState() {
+  try {
+    return normalizeWorkspaceState(JSON.parse(await fs.readFile(workspaceStatePath, "utf8")));
+  } catch {
+    return normalizeWorkspaceState({});
+  }
+}
+
+async function writeWorkspaceState(state) {
+  await fs.mkdir(runtimeDataRoot, { recursive: true });
+  await fs.writeFile(
+    workspaceStatePath,
+    JSON.stringify({ ...normalizeWorkspaceState(state), updatedAtMs: Date.now() }, null, 2),
+    "utf8",
+  );
+}
+
+function conversationFromThreadSummary(summary) {
+  const metadata = summary.metadata;
+  return {
+    id: metadata.threadId,
+    threadId: metadata.threadId,
+    title: metadata.title,
+    name: metadata.title,
+    projectId: metadata.projectId,
+    projectName: metadata.projectName,
+    updatedAtMs: metadata.updatedAtMs,
+  };
+}
+
+function projectToJson(project, chats) {
+  return {
+    id: project.id,
+    title: project.name,
+    name: project.name,
+    chats,
+  };
+}
+
+function pinToJson(pin, lookup) {
+  const target = lookup.get(`${pin.kind}:${pin.targetId}`);
+  const title = target?.name ?? target?.title ?? pin.title;
+  return {
+    id: `${pin.kind === "project" ? "project" : "chat"}:${pin.targetId}`,
+    kind: pin.kind === "project" ? "project" : "conversation",
+    sourceId: pin.targetId,
+    sourceName: title,
+    title,
+    label: title,
+  };
+}
+
+async function createWorkspaceProject(title) {
+  const state = await readWorkspaceState();
+  const name = normalizeWorkspaceName(title, "New project");
+  const project = {
+    id: createWorkspaceId("project"),
+    name,
+    createdAtMs: Date.now(),
+    updatedAtMs: Date.now(),
+    chatIds: [],
+  };
+  await writeWorkspaceState({ ...state, projects: [project, ...state.projects] });
+  return project;
+}
+
+async function resolveWorkspaceProject(scope) {
+  const state = await readWorkspaceState();
+  const projectId = normalizeWorkspaceName(scope?.projectId, "");
+  const projectName = normalizeWorkspaceName(scope?.projectName ?? scope?.name ?? scope?.title, "New project");
+  let project =
+    (projectId ? state.projects.find((item) => item.id === projectId) : undefined) ??
+    state.projects.find((item) => item.name === projectName);
+
+  if (project) {
+    return project;
+  }
+
+  project = {
+    id: projectId || createWorkspaceId("project"),
+    name: projectName,
+    createdAtMs: Date.now(),
+    updatedAtMs: Date.now(),
+    chatIds: [],
+  };
+  await writeWorkspaceState({ ...state, projects: [project, ...state.projects] });
+  return project;
+}
+
+async function addThreadToWorkspaceProject(projectId, threadId) {
+  const state = await readWorkspaceState();
+  const project = state.projects.find((item) => item.id === projectId);
+  if (!project) {
+    return undefined;
+  }
+
+  project.chatIds = [threadId, ...project.chatIds.filter((chatId) => chatId !== threadId)];
+  project.updatedAtMs = Date.now();
+  await writeWorkspaceState(state);
+  return project;
+}
+
+async function upsertPinnedItem(input) {
+  const kind = normalizePinnedKind(input.kind);
+  const targetId = normalizeWorkspaceName(input.id ?? input.targetId ?? input.sourceId, "");
+  if (!kind || !targetId) {
+    return undefined;
+  }
+
+  const title = normalizeWorkspaceName(input.title ?? input.name ?? input.sourceName, targetId);
+  const state = await readWorkspaceState();
+  const id = `${kind}:${targetId}`;
+  const nextItem = { id, kind, targetId, title, createdAtMs: Date.now() };
+  await writeWorkspaceState({
+    ...state,
+    pinnedItems: [nextItem, ...state.pinnedItems.filter((item) => item.id !== id)],
+  });
+  return nextItem;
+}
+
+async function removePinnedItem(id) {
+  const state = await readWorkspaceState();
+  const normalizedId = normalizeWorkspaceName(id, "");
+  const nextPinnedItems = state.pinnedItems.filter(
+    (item) => item.id !== normalizedId && item.targetId !== normalizedId && `${item.kind}:${item.targetId}` !== normalizedId,
+  );
+  if (nextPinnedItems.length === state.pinnedItems.length) {
+    return false;
+  }
+
+  await writeWorkspaceState({ ...state, pinnedItems: nextPinnedItems });
+  return true;
+}
+
 async function listWorkspace() {
   const store = new LocalThreadStore(workspaceRoot);
   const summaries = await store.listThreadSummaries({ limit: 50 }).catch(() => []);
+  const state = await readWorkspaceState();
+  const conversations = summaries.map(conversationFromThreadSummary);
+  const conversationById = new Map(conversations.map((conversation) => [conversation.id, conversation]));
+  const assignedConversationIds = new Set();
+  const projectsById = new Map(state.projects.map((project) => [project.id, { ...project, chats: [] }]));
+
+  for (const conversation of conversations) {
+    if (!conversation.projectId) continue;
+    if (!projectsById.has(conversation.projectId)) {
+      projectsById.set(conversation.projectId, {
+        id: conversation.projectId,
+        name: conversation.projectName ?? conversation.projectId,
+        createdAtMs: conversation.updatedAtMs ?? Date.now(),
+        updatedAtMs: conversation.updatedAtMs ?? Date.now(),
+        chatIds: [],
+        chats: [],
+      });
+    }
+  }
+
+  for (const project of projectsById.values()) {
+    const metadataChatIds = conversations.filter((chat) => chat.projectId === project.id).map((chat) => chat.id);
+    const chatIds = [...new Set([...(project.chatIds ?? []), ...metadataChatIds])];
+    project.chats = chatIds
+      .map((chatId) => conversationById.get(chatId))
+      .filter(Boolean)
+      .map((conversation) => {
+        assignedConversationIds.add(conversation.id);
+        return conversation;
+      });
+  }
+
+  const lookup = new Map();
+  for (const project of projectsById.values()) lookup.set(`project:${project.id}`, project);
+  for (const conversation of conversations) lookup.set(`conversation:${conversation.id}`, conversation);
+
   return {
-    chats: summaries.map((summary) => ({
-      id: summary.metadata.threadId,
-      title: summary.metadata.title,
-      name: summary.metadata.title,
-    })),
+    pinnedItems: state.pinnedItems.map((pin) => pinToJson(pin, lookup)),
+    projects: [...projectsById.values()].map((project) => projectToJson(project, project.chats)),
+    chats: conversations.filter((conversation) => !assignedConversationIds.has(conversation.id)),
     modelGroups: await modelGroups(),
   };
 }
@@ -1180,7 +1545,7 @@ async function readThread(threadId) {
   return {
     id: threadId,
     threadId,
-    messages: messages.map(normalizeMessage),
+    messages: messages.map((message, index) => normalizeMessage(message, index, threadId)),
     events,
     goal: threadGoalToJson(goal),
   };
@@ -1257,23 +1622,96 @@ function buildGoalContinuationPrompt(goal) {
 
 async function ensureThreadRecord(input) {
   const store = new LocalThreadStore(workspaceRoot);
+  let record;
   try {
-    return await store.openThread(input.threadId, input.sessionId);
+    record = await store.openThread(input.threadId, input.sessionId);
   } catch {
-    return store.createThread({
+    record = await store.createThread({
       threadId: input.threadId,
       sessionId: input.sessionId,
       title: input.title,
       titleSource: input.titleSource,
       cwd: workspaceRoot,
       permissions: input.permissions,
+      projectId: input.projectId,
+      projectName: input.projectName,
     });
   }
+
+  if (
+    (input.projectId || input.projectName) &&
+    (record.metadata.projectId !== input.projectId || record.metadata.projectName !== input.projectName)
+  ) {
+    const nextMetadata = {
+      ...record.metadata,
+      projectId: input.projectId ?? record.metadata.projectId,
+      projectName: input.projectName ?? record.metadata.projectName,
+      updatedAtMs: Date.now(),
+    };
+    await store.writeMetadata(nextMetadata);
+    return { ...record, metadata: nextMetadata };
+  }
+
+  return record;
+}
+
+async function persistIncomingMessageParts(store, threadId, prompt, rawParts) {
+  const parts = [];
+  if (prompt) {
+    parts.push({ type: "text", text: prompt });
+  }
+  for (const part of Array.isArray(rawParts) ? rawParts : []) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "text") continue;
+    if (part.type !== "file") continue;
+    const url = typeof part.url === "string" ? part.url : typeof part.dataUrl === "string" ? part.dataUrl : undefined;
+    const filename = typeof part.filename === "string" ? part.filename : typeof part.name === "string" ? part.name : "image";
+    const mime = typeof part.mime === "string" ? part.mime : typeof part.mimeType === "string" ? part.mimeType : undefined;
+    if (url?.startsWith("data:")) {
+      parts.push(
+        await store.writeMediaDataUrl(threadId, {
+          dataUrl: url,
+          filename,
+          mime,
+          source: "upload",
+        }),
+      );
+      continue;
+    }
+    if (url?.startsWith(PANDO_MEDIA_SCHEME)) {
+      const mediaId = url.slice(PANDO_MEDIA_SCHEME.length);
+      parts.push({
+        type: "file",
+        mediaId,
+        url,
+        filename,
+        mime: mime ?? "application/octet-stream",
+        sizeBytes: Number.isFinite(Number(part.sizeBytes ?? part.size)) ? Number(part.sizeBytes ?? part.size) : 0,
+        source: typeof part.source === "string" ? part.source : "upload",
+      });
+    }
+  }
+  return parts;
+}
+
+function messagePartsContainImage(parts) {
+  return parts.some((part) => part?.type === "file" && typeof part.mime === "string" && part.mime.startsWith("image/"));
+}
+
+function modelSupportsVision(config) {
+  const model = resolveDefaultModel(config);
+  const capabilities = model.provider.capabilities ?? {};
+  if (capabilities.vision === true || capabilities.images === true || capabilities.multimodal === true) return true;
+  const capabilityText = JSON.stringify(capabilities);
+  return /vision|image|multimodal/i.test(capabilityText);
 }
 
 async function startChatRun(input) {
   const threadId = safeThreadId(input.threadId ?? input.conversationId);
-  const prompt = String(input.prompt ?? input.text ?? "").trim();
+  const rawPrompt = String(input.prompt ?? input.text ?? "").trim();
+  const rawParts = Array.isArray(input.parts) ? input.parts : [];
+  const hasRawFiles = rawParts.some((part) => part && typeof part === "object" && part.type === "file");
+  const prompt = rawPrompt || (hasRawFiles ? "Please analyze the attached media." : "");
   if (!prompt) {
     throw new Error("Message text is required.");
   }
@@ -1293,6 +1731,12 @@ async function startChatRun(input) {
     permissions: config.permissions,
   });
   const titleStore = new LocalThreadStore(workspaceRoot);
+  const promptParts = await persistIncomingMessageParts(titleStore, threadId, rawPrompt, rawParts);
+  if (messagePartsContainImage(promptParts) && !modelSupportsVision(config)) {
+    const error = new Error("vision_not_supported: selected model does not support image input.");
+    error.code = "vision_not_supported";
+    throw error;
+  }
   if (!input.internalGoalContinuation) {
     await maybeAutoTitleThread({ store: titleStore, threadId, prompt, config });
   }
@@ -1338,7 +1782,7 @@ async function startChatRun(input) {
   });
 
   const runPromise = engine
-    .submitMessage(prompt)
+    .submitMessage(prompt, { parts: promptParts })
     .then((output) => {
       broadcast(threadId, {
         type: "web_chat_completed",
@@ -1403,43 +1847,53 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (req.method === "GET" && pathname === "/api/models") {
-    sendJson(res, 200, { modelGroups: await modelGroups() });
+  if (
+    await handleProviderRoutes({
+      req,
+      res,
+      pathname,
+      readJson,
+      sendJson,
+      modelGroups,
+      listProviderConnections,
+      testProviderConnectionRequest,
+      fetchProviderModelsRequest,
+      saveProviderConnection,
+      deleteProviderConnection,
+    })
+  ) {
     return;
   }
 
-  if (req.method === "GET" && pathname === "/api/providers/connections") {
-    sendJson(res, 200, { providers: await listProviderConnections() });
-    return;
-  }
-
-  if (req.method === "POST" && pathname === "/api/providers/connections/test") {
-    const body = await readJson(req);
-    sendJson(res, 200, { result: await testProviderConnectionRequest(body) });
-    return;
-  }
-
-  if (req.method === "POST" && pathname === "/api/providers/connections/fetch-models") {
-    const body = await readJson(req);
-    sendJson(res, 200, await fetchProviderModelsRequest(body));
-    return;
-  }
-
-  if (req.method === "POST" && pathname === "/api/providers/connections") {
-    const body = await readJson(req);
-    sendJson(res, 200, { provider: await saveProviderConnection(body) });
-    return;
-  }
-
-  const providerDeleteMatch = pathname.match(/^\/api\/providers\/connections\/([^/]+)$/);
-  if (providerDeleteMatch && req.method === "DELETE") {
-    await deleteProviderConnection(decodeURIComponent(providerDeleteMatch[1]));
-    sendJson(res, 200, { ok: true });
+  if (req.method === "GET" && pathname === "/api/mcp/servers") {
+    sendJson(res, 200, await loadMcpServerSettings());
     return;
   }
 
   if (req.method === "GET" && pathname === "/api/workspace") {
     sendJson(res, 200, await listWorkspace());
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/projects") {
+    const body = await readJson(req);
+    const project = await createWorkspaceProject(body.title ?? body.name);
+    sendJson(res, 200, projectToJson(project, []));
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/pins") {
+    const body = await readJson(req);
+    const pin = await upsertPinnedItem(body);
+    sendJson(res, pin ? 200 : 400, pin ? { ok: true, pin: pinToJson(pin, new Map()) } : { ok: false, error: "Invalid pin target." });
+    return;
+  }
+
+  const pinMatch = pathname.match(/^\/api\/pins\/([^/]+)$/);
+  if (pinMatch && req.method === "DELETE") {
+    const id = decodeURIComponent(pinMatch[1]);
+    const removed = await removePinnedItem(id);
+    sendJson(res, removed ? 200 : 404, { ok: removed, id });
     return;
   }
 
@@ -1646,13 +2100,20 @@ async function handleRequest(req, res) {
     const body = await readJson(req);
     const title = String(body.title ?? "New conversation");
     const id = safeThreadId(body.threadId);
+    const scope = body.scope && typeof body.scope === "object" ? body.scope : { type: "global" };
+    const project = scope.type === "project" ? await resolveWorkspaceProject(scope) : undefined;
     await ensureThreadRecord({
       threadId: id,
       sessionId: `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       title,
-      titleSource: "placeholder",
+      titleSource: "temporary",
+      projectId: project?.id,
+      projectName: project?.name,
     });
-    sendJson(res, 200, { id, threadId: id, title, name: title });
+    if (project) {
+      await addThreadToWorkspaceProject(project.id, id);
+    }
+    sendJson(res, 200, { id, threadId: id, title, name: title, projectId: project?.id, projectName: project?.name });
     return;
   }
 
@@ -1697,6 +2158,21 @@ async function handleRequest(req, res) {
     return;
   }
 
+  const threadMediaMatch = pathname.match(/^\/api\/threads\/([^/]+)\/media\/([^/]+)$/);
+  if (req.method === "GET" && threadMediaMatch) {
+    const store = new LocalThreadStore(workspaceRoot);
+    const media = await store.readMedia(decodeURIComponent(threadMediaMatch[1]), decodeURIComponent(threadMediaMatch[2]));
+    res.writeHead(200, {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-type": media.mime,
+      "content-length": String(media.buffer.byteLength),
+      "content-disposition": `inline; filename="${media.filename.replace(/"/g, "_")}"`,
+    });
+    res.end(media.buffer);
+    return;
+  }
+
   const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
   if (req.method === "POST" && stopMatch) {
     const runId = decodeURIComponent(stopMatch[1]);
@@ -1714,6 +2190,8 @@ const server = http.createServer((req, res) => {
     sendJson(res, 500, { error: message, detail: message });
   });
 });
+
+installTerminalSocket(server, { workspaceRoot });
 
 server.listen(port, host, () => {
   console.log(`Pando dev API listening on http://${host}:${port}`);

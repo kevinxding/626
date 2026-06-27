@@ -1,0 +1,1137 @@
+.heartbeat-workspace {
+  grid-column: 3 / 6;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  padding: 0;
+}
+
+.heartbeat-shell {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(216, 221, 229, 0.78);
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(249, 250, 252, 0.82)),
+    radial-gradient(circle at 45% 8%, rgba(198, 210, 230, 0.2), transparent 36%);
+  box-shadow: 0 18px 58px rgba(36, 42, 54, 0.075);
+  backdrop-filter: blur(22px);
+}
+
+.heartbeat-topbar {
+  min-height: 66px;
+  display: grid;
+  grid-template-columns: minmax(220px, 0.82fr) minmax(420px, 1.5fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(220, 224, 232, 0.68);
+  background: rgba(255, 255, 255, 0.66);
+}
+
+.heartbeat-title-block {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.heartbeat-mark,
+.heartbeat-large-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: #111827;
+  background: linear-gradient(145deg, #ffffff, #f3f4f6);
+  box-shadow:
+    inset 0 0 0 1px rgba(209, 213, 219, 0.82),
+    0 9px 24px rgba(17, 24, 39, 0.08);
+}
+
+.heartbeat-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+}
+
+.heartbeat-large-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+}
+
+.heartbeat-title-block h1,
+.heartbeat-panel h2,
+.heartbeat-table-title h3,
+.heartbeat-detail-title h2 {
+  margin: 0;
+  color: #202632;
+  font-size: 14px;
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.heartbeat-live,
+.heartbeat-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #16a34a;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.heartbeat-live {
+  margin-top: 5px;
+}
+
+.heartbeat-live i,
+.heartbeat-status-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.12);
+}
+
+.heartbeat-live.paused {
+  color: #6b7280;
+}
+
+.heartbeat-live.paused i {
+  box-shadow: 0 0 0 4px rgba(107, 114, 128, 0.1);
+}
+
+.heartbeat-metrics {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid rgba(220, 224, 232, 0.7);
+  border-radius: 13px;
+  background: rgba(246, 248, 251, 0.74);
+}
+
+.heartbeat-metrics div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.heartbeat-metrics span,
+.heartbeat-detail-grid span,
+.heartbeat-form-grid label span,
+.heartbeat-retry-row > span {
+  overflow: hidden;
+  color: #8c95a3;
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-metrics strong,
+.heartbeat-detail-grid strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #2f3642;
+  font-size: 12px;
+  font-weight: 610;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.success-text {
+  color: #16a34a !important;
+}
+
+.danger-text {
+  color: #ef4444 !important;
+}
+
+.heartbeat-actions,
+.heartbeat-detail-actions,
+.heartbeat-form-actions,
+.heartbeat-exception-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.heartbeat-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.heartbeat-action,
+.heartbeat-table button,
+.heartbeat-exception-actions button,
+.heartbeat-panel-footer button {
+  min-width: 0;
+  height: 31px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid rgba(209, 216, 226, 0.86);
+  border-radius: 10px;
+  color: #4b5563;
+  background: rgba(255, 255, 255, 0.74);
+  box-shadow: 0 1px 2px rgba(38, 44, 55, 0.035);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.heartbeat-action:hover,
+.heartbeat-table button:hover,
+.heartbeat-exception-actions button:hover,
+.heartbeat-panel-footer button:hover {
+  color: #111827;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 0 0 1px rgba(198, 205, 216, 0.65),
+    0 8px 20px rgba(38, 44, 55, 0.07);
+}
+
+.heartbeat-action.primary,
+.heartbeat-action.strong {
+  color: #ffffff;
+  border-color: rgba(17, 24, 39, 0.86);
+  background: linear-gradient(180deg, #2f3540, #111827);
+  box-shadow: 0 10px 24px rgba(17, 24, 39, 0.14);
+}
+
+.heartbeat-action.danger {
+  color: #dc2626;
+  border-color: rgba(248, 113, 113, 0.34);
+  background: rgba(255, 247, 247, 0.82);
+}
+
+.heartbeat-content {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(238px, 0.82fr) minmax(380px, 1.48fr) minmax(278px, 1fr);
+  gap: 8px;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.heartbeat-panel {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid rgba(216, 221, 229, 0.74);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.83), rgba(249, 250, 252, 0.76)),
+    rgba(255, 255, 255, 0.68);
+  box-shadow: 0 10px 30px rgba(36, 42, 54, 0.045);
+}
+
+.heartbeat-task-panel,
+.heartbeat-detail-panel,
+.heartbeat-side-column {
+  overflow: hidden;
+}
+
+.heartbeat-task-panel,
+.heartbeat-detail-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.heartbeat-side-column {
+  display: grid;
+  grid-template-rows: minmax(0, 1.35fr) minmax(172px, 0.72fr);
+  gap: 8px;
+}
+
+.heartbeat-panel-heading,
+.heartbeat-detail-header,
+.heartbeat-table-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heartbeat-panel-heading {
+  padding: 12px 12px 8px;
+}
+
+.heartbeat-search {
+  height: 30px;
+  flex: 1;
+  min-width: 96px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid rgba(216, 221, 229, 0.86);
+  border-radius: 9px;
+  color: #9aa2ad;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.heartbeat-search input,
+.heartbeat-form-grid input,
+.heartbeat-form-grid select,
+.heartbeat-form-grid textarea,
+.heartbeat-retry-row input {
+  min-width: 0;
+  border: 1px solid rgba(214, 220, 230, 0.86);
+  border-radius: 9px;
+  color: #333b48;
+  background: rgba(255, 255, 255, 0.82);
+  font: inherit;
+  font-size: 12px;
+  outline: 0;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background 0.16s ease;
+}
+
+.heartbeat-search input {
+  flex: 1;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.heartbeat-form-grid input,
+.heartbeat-form-grid select {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.heartbeat-form-grid textarea {
+  height: 76px;
+  resize: none;
+  padding: 9px 10px;
+}
+
+.heartbeat-search input:focus,
+.heartbeat-form-grid input:focus,
+.heartbeat-form-grid select:focus,
+.heartbeat-form-grid textarea:focus,
+.heartbeat-retry-row input:focus {
+  border-color: rgba(52, 120, 246, 0.44);
+  box-shadow: 0 0 0 3px rgba(52, 120, 246, 0.1);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.heartbeat-icon-button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(216, 221, 229, 0.78);
+  border-radius: 9px;
+  color: #737c89;
+  background: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+}
+
+.heartbeat-task-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 0 10px 10px;
+}
+
+.heartbeat-task-list::-webkit-scrollbar,
+.heartbeat-detail-panel::-webkit-scrollbar,
+.heartbeat-side-column::-webkit-scrollbar {
+  width: 8px;
+}
+
+.heartbeat-task-list::-webkit-scrollbar-thumb,
+.heartbeat-detail-panel::-webkit-scrollbar-thumb,
+.heartbeat-side-column::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(122, 131, 144, 0.22);
+}
+
+.heartbeat-task-card {
+  position: relative;
+  min-width: 0;
+  min-height: 78px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px;
+  border: 1px solid rgba(220, 224, 232, 0.76);
+  border-radius: 13px;
+  color: #404854;
+  background: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.heartbeat-task-card:hover,
+.heartbeat-task-card.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(243, 247, 255, 0.82));
+  border-color: rgba(52, 120, 246, 0.38);
+  box-shadow:
+    inset 0 0 0 1px rgba(52, 120, 246, 0.18),
+    0 12px 28px rgba(37, 99, 235, 0.08);
+}
+
+.heartbeat-task-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.heartbeat-task-main > svg {
+  flex: 0 0 auto;
+  color: #3478f6;
+}
+
+.heartbeat-task-main div {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+}
+
+.heartbeat-task-main strong {
+  overflow: hidden;
+  color: #202632;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-task-main span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #727c8a;
+  font-size: 12px;
+}
+
+.heartbeat-card-more {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  color: #98a1ad;
+}
+
+.heartbeat-status-pill {
+  align-self: end;
+  justify-self: end;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(220, 252, 231, 0.72);
+}
+
+.heartbeat-panel-footer {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  border-top: 1px solid rgba(220, 224, 232, 0.58);
+  color: #6c7480;
+  font-size: 12px;
+}
+
+.heartbeat-panel-footer div {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.heartbeat-panel-footer strong {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(210, 216, 226, 0.76);
+  border-radius: 9px;
+  color: #2563eb;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.heartbeat-detail-panel {
+  overflow-y: auto;
+  padding: 15px;
+}
+
+.heartbeat-detail-header {
+  margin-bottom: 13px;
+}
+
+.heartbeat-detail-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.heartbeat-detail-title div {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.heartbeat-detail-kicker {
+  width: fit-content;
+  color: #8a929f;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.heartbeat-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid rgba(216, 221, 229, 0.76);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.heartbeat-detail-grid div {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  padding: 13px 14px;
+  border-right: 1px solid rgba(220, 224, 232, 0.58);
+  border-bottom: 1px solid rgba(220, 224, 232, 0.58);
+}
+
+.heartbeat-detail-grid div:nth-child(2n) {
+  border-right: 0;
+}
+
+.heartbeat-detail-grid div:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.heartbeat-detail-actions {
+  flex-wrap: wrap;
+  margin: 13px 0;
+}
+
+.heartbeat-table-card {
+  overflow: hidden;
+  border: 1px solid rgba(216, 221, 229, 0.74);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.heartbeat-table-title {
+  min-height: 42px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(220, 224, 232, 0.58);
+}
+
+.heartbeat-table-title span {
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  color: #ffffff;
+  background: #ef4444;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.heartbeat-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.heartbeat-table th,
+.heartbeat-table td {
+  padding: 10px 10px;
+  border-bottom: 1px solid rgba(224, 228, 235, 0.72);
+  color: #4b5563;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.heartbeat-table th {
+  color: #8c95a3;
+  font-weight: 650;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.heartbeat-table td:nth-child(1) {
+  width: 138px;
+}
+
+.heartbeat-table td:nth-child(4) {
+  color: #374151;
+}
+
+.heartbeat-table td:last-child {
+  width: 168px;
+}
+
+.heartbeat-table td:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.heartbeat-table button,
+.heartbeat-exception-actions button {
+  height: 25px;
+  padding: 0 7px;
+  color: #3478f6;
+  font-size: 11px;
+}
+
+.heartbeat-result {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.heartbeat-result.success {
+  color: #16a34a;
+  background: rgba(220, 252, 231, 0.72);
+}
+
+.heartbeat-result.failed {
+  color: #dc2626;
+  background: rgba(254, 226, 226, 0.76);
+}
+
+.heartbeat-result.stuck {
+  color: #b45309;
+  background: rgba(254, 243, 199, 0.78);
+}
+
+.heartbeat-form-panel {
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.heartbeat-form-grid {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.heartbeat-form-grid label {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+}
+
+.heartbeat-form-grid label span {
+  padding-top: 9px;
+}
+
+.heartbeat-retry-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.heartbeat-retry-row input {
+  width: 58px;
+  height: 30px;
+  padding: 0 7px;
+}
+
+.heartbeat-form-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 13px;
+}
+
+.heartbeat-exception-panel {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.heartbeat-exception-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.heartbeat-exception-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(220, 224, 232, 0.76);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.64);
+}
+
+.heartbeat-exception-card > div:first-child {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 7px;
+  row-gap: 2px;
+  align-items: center;
+  color: #6b7280;
+}
+
+.heartbeat-exception-card strong {
+  overflow: hidden;
+  color: #2f3642;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-exception-card > div:first-child span {
+  grid-column: 2;
+  color: #8c95a3;
+  font-size: 11px;
+}
+
+.heartbeat-exception-card > div:nth-child(2) {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.heartbeat-exception-actions {
+  flex-wrap: wrap;
+}
+
+
+.heartbeat-settings-shell {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  flex-direction: initial;
+}
+
+.heartbeat-app-nav {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 10px;
+  border-right: 1px solid rgba(220, 224, 232, 0.7);
+  background:
+    linear-gradient(180deg, rgba(250, 251, 253, 0.78), rgba(244, 246, 249, 0.62)),
+    rgba(255, 255, 255, 0.44);
+}
+
+.heartbeat-app-nav-head {
+  display: grid;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.heartbeat-nav-search {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.heartbeat-section-nav {
+  display: grid;
+  gap: 3px;
+}
+
+.heartbeat-section-button {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  color: #4f5865;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.heartbeat-section-button span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 540;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-section-button:hover,
+.heartbeat-section-button:focus-visible,
+.heartbeat-section-button.active {
+  outline: 0;
+  color: #111827;
+  background: rgba(32, 38, 48, 0.06);
+}
+
+.heartbeat-section-button.active {
+  box-shadow: inset 0 0 0 1px rgba(205, 211, 221, 0.76);
+}
+
+.heartbeat-section-content {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.heartbeat-section-topbar {
+  min-height: 76px;
+  grid-template-columns: minmax(164px, 0.5fr) minmax(500px, 1.42fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 252, 0.78)),
+    rgba(255, 255, 255, 0.8);
+  box-shadow: none;
+}
+
+.heartbeat-section-topbar .heartbeat-content-title {
+  gap: 5px;
+}
+
+.heartbeat-section-topbar .heartbeat-content-title span {
+  color: #7a838f;
+  font-size: 11px;
+  font-weight: 520;
+}
+
+.heartbeat-section-topbar .heartbeat-content-title h2 {
+  color: #111827;
+  font-size: 20px;
+  font-weight: 680;
+}
+
+.heartbeat-section-topbar .heartbeat-metrics {
+  gap: 8px;
+  border: 0;
+  background: transparent;
+}
+
+.heartbeat-section-topbar .heartbeat-metrics div {
+  min-height: 48px;
+  align-content: center;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid rgba(220, 224, 232, 0.82);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 2px rgba(38, 44, 55, 0.035);
+}
+
+.heartbeat-section-topbar .heartbeat-metrics span {
+  color: #7b8491;
+  font-size: 10.5px;
+  font-weight: 520;
+}
+
+.heartbeat-section-topbar .heartbeat-metrics strong {
+  overflow: visible;
+  color: #202632;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.22;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.heartbeat-section-topbar .heartbeat-actions {
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.heartbeat-section-topbar .heartbeat-action {
+  height: 34px;
+  border-radius: 11px;
+  font-weight: 570;
+}
+
+.heartbeat-content-title {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.heartbeat-content-title span {
+  overflow: hidden;
+  color: #8c95a3;
+  font-size: 11px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-content-title h2 {
+  margin: 0;
+  overflow: hidden;
+  color: #202632;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heartbeat-section-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px;
+}
+
+.heartbeat-task-list-view {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(250px, 0.78fr) minmax(420px, 1.22fr);
+  gap: 8px;
+}
+
+.heartbeat-task-list-view .heartbeat-detail-panel,
+.heartbeat-history-page,
+.heartbeat-exception-page,
+.heartbeat-form-page {
+  height: 100%;
+  min-height: 0;
+}
+
+.heartbeat-form-page {
+  width: min(820px, 100%);
+  margin: 0 auto;
+}
+
+.heartbeat-form-page .heartbeat-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.heartbeat-form-page .heartbeat-form-grid label {
+  grid-template-columns: 126px minmax(0, 1fr);
+}
+
+.heartbeat-history-page {
+  overflow: auto;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(248, 250, 252, 0.82)),
+    rgba(255, 255, 255, 0.78);
+}
+
+.heartbeat-history-page .heartbeat-table-title {
+  min-height: 50px;
+  padding: 0 16px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(248, 250, 252, 0.52));
+}
+
+.heartbeat-history-page .heartbeat-table-title h2 {
+  margin: 0;
+  color: #1f2937;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.heartbeat-history-page .heartbeat-table {
+  min-width: 780px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.heartbeat-history-page .heartbeat-table th,
+.heartbeat-history-page .heartbeat-table td {
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.74);
+}
+
+.heartbeat-history-page .heartbeat-table th {
+  height: 42px;
+  color: #7b8491;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.heartbeat-history-page .heartbeat-table td {
+  height: 64px;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.heartbeat-history-page .heartbeat-table tbody tr {
+  transition: background 0.16s ease;
+}
+
+.heartbeat-history-page .heartbeat-table tbody tr:hover {
+  background: rgba(248, 250, 252, 0.7);
+}
+
+.heartbeat-history-page .heartbeat-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.heartbeat-history-page .heartbeat-table th:nth-child(1),
+.heartbeat-history-page .heartbeat-table td:nth-child(1) {
+  width: 170px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.heartbeat-history-page .heartbeat-table th:nth-child(2),
+.heartbeat-history-page .heartbeat-table td:nth-child(2) {
+  width: 86px;
+  text-align: center;
+}
+
+.heartbeat-history-page .heartbeat-table th:nth-child(3),
+.heartbeat-history-page .heartbeat-table td:nth-child(3) {
+  width: 94px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.heartbeat-history-page .heartbeat-table th:nth-child(4),
+.heartbeat-history-page .heartbeat-table td:nth-child(4) {
+  color: #334155;
+}
+
+.heartbeat-history-page .heartbeat-table th:nth-child(5),
+.heartbeat-history-page .heartbeat-table td:nth-child(5) {
+  width: 190px;
+}
+
+.heartbeat-history-page .heartbeat-table td:last-child {
+  display: table-cell;
+}
+
+.heartbeat-history-page .heartbeat-result {
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.heartbeat-history-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+}
+
+.heartbeat-history-actions button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(209, 216, 226, 0.86);
+  border-radius: 999px;
+  color: #374151;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 1px 2px rgba(38, 44, 55, 0.035);
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+
+.heartbeat-history-actions button:hover {
+  border-color: rgba(156, 163, 175, 0.62);
+  color: #111827;
+  background: rgba(243, 244, 246, 0.92);
+}
+
+.heartbeat-exception-page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.heartbeat-exception-page .heartbeat-exception-list {
+  grid-template-columns: repeat(2, minmax(260px, 1fr));
+  overflow: auto;
+}
+
+@media (max-width: 1380px) {
+  .heartbeat-settings-shell {
+    grid-template-columns: 218px minmax(0, 1fr);
+  }
+
+  .heartbeat-section-topbar {
+    grid-template-columns: minmax(140px, 0.5fr) minmax(300px, 1fr);
+  }
+
+  .heartbeat-section-topbar .heartbeat-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .heartbeat-task-list-view {
+    grid-template-columns: minmax(220px, 0.86fr) minmax(360px, 1.14fr);
+  }
+}

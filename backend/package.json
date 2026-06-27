@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "@pando-agent/backend",
   "version": "0.1.0",
   "private": true,
@@ -7,5 +7,9 @@
     "dev": "node src/server/index.js --host 127.0.0.1 --port 3001",
     "dev:gateway": "node src/gateway/index.js",
     "check": "node --check src/server/index.js && node --check src/gateway/index.js"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0",
+    "ws": "^8.18.3"
   }
 }

@@ -58,6 +58,5 @@ start("ui", process.execPath, [viteBin, "--host", "127.0.0.1", "--port", "8765",
   env: {
     ...sharedEnv,
     VITE_PANDOSHARE_API_TARGET: "http://127.0.0.1:3001",
-    VITE_PANDOSHARE_API_FALLBACK: "http://127.0.0.1:3001",
   },
 });

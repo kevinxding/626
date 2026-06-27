@@ -1,0 +1,461 @@
+.settings-sidebar-inner {
+  overflow: hidden;
+  background:
+    linear-gradient(180deg, rgba(247, 248, 250, 0.9), rgba(240, 242, 245, 0.74)),
+    rgba(255, 255, 255, 0.58);
+}
+
+.settings-sidebar-top {
+  display: grid;
+  gap: 10px;
+  padding: 14px 10px 10px;
+}
+
+.settings-back-button {
+  min-width: 0;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 9px;
+  color: #727b88;
+  background: transparent;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.settings-back-button:hover,
+.settings-back-button:focus-visible {
+  outline: 0;
+  color: #202632;
+  background: rgba(32, 38, 48, 0.055);
+}
+
+.settings-search-box {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid rgba(218, 222, 229, 0.86);
+  border-radius: 10px;
+  color: #8b939f;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.settings-search-box input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  color: #343b47;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+}
+
+.settings-search-box input::placeholder {
+  color: #9aa2ad;
+}
+
+.settings-nav-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 16px;
+}
+
+.settings-nav-group {
+  display: grid;
+  gap: 4px;
+  margin-top: 15px;
+}
+
+.settings-nav-group:first-child {
+  margin-top: 4px;
+}
+
+.settings-nav-label {
+  padding: 0 7px 3px;
+  color: #9aa2ad;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.settings-nav-items {
+  display: grid;
+  gap: 3px;
+}
+
+.settings-nav-item {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  color: #3f4651;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.settings-nav-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-nav-item:hover,
+.settings-nav-item:focus-visible,
+.settings-nav-item.active {
+  outline: 0;
+  color: #111827;
+  background: rgba(32, 38, 48, 0.06);
+}
+
+.settings-nav-item.active {
+  box-shadow: inset 0 0 0 1px rgba(205, 211, 221, 0.68);
+}
+
+.left-sidebar.collapsed .settings-sidebar-top {
+  padding: 14px 9px 10px;
+}
+
+.left-sidebar.collapsed .settings-back-button {
+  width: 38px;
+  justify-content: center;
+  padding: 0;
+}
+
+.left-sidebar.collapsed .settings-back-button span,
+.left-sidebar.collapsed .settings-search-box,
+.left-sidebar.collapsed .settings-nav-scroll {
+  display: none;
+}
+
+.settings-workspace {
+  grid-column: 3 / 6;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  padding: 0;
+}
+
+.settings-workspace-shell {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(216, 221, 229, 0.78);
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(250, 251, 252, 0.88)),
+    radial-gradient(circle at 50% 14%, rgba(198, 210, 230, 0.16), transparent 32%);
+  box-shadow: 0 18px 58px rgba(36, 42, 54, 0.07);
+  backdrop-filter: blur(22px);
+}
+
+.settings-workspace-shell.mcp-settings-shell {
+  place-items: start center;
+  overflow: auto;
+}
+
+.settings-mcp-content {
+  width: min(672px, calc(100% - 64px));
+  margin-top: clamp(76px, 15vh, 148px);
+  color: #232a35;
+}
+
+.settings-mcp-header {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 54px;
+}
+
+.settings-mcp-header h1 {
+  margin: 0;
+  color: #202632;
+  font-size: 26px;
+  font-weight: 720;
+  letter-spacing: 0;
+  line-height: 1.18;
+}
+
+.settings-mcp-header p {
+  margin: 0;
+  color: #707987;
+  font-size: 15px;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.settings-mcp-header a {
+  color: #2563eb;
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.settings-mcp-config-path {
+  max-width: 100%;
+  overflow: hidden;
+  color: #8992a1;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-mcp-section {
+  display: grid;
+  gap: 12px;
+}
+
+.settings-mcp-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-mcp-section-header h2 {
+  margin: 0;
+  color: #29313d;
+  font-size: 15px;
+  font-weight: 720;
+  letter-spacing: 0;
+}
+
+.settings-mcp-add {
+  height: 31px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid rgba(210, 216, 226, 0.88);
+  border-radius: 9px;
+  color: #333b48;
+  background: rgba(255, 255, 255, 0.84);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 560;
+  letter-spacing: 0;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.settings-mcp-add:hover,
+.settings-mcp-add:focus-visible {
+  outline: 0;
+  border-color: rgba(184, 193, 207, 0.95);
+  background: #ffffff;
+  box-shadow: 0 8px 18px rgba(37, 44, 58, 0.08);
+}
+
+.settings-mcp-add:disabled {
+  cursor: default;
+  opacity: 0.72;
+  box-shadow: none;
+}
+
+.settings-mcp-table {
+  overflow: hidden;
+  border: 1px solid rgba(218, 222, 229, 0.86);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.settings-mcp-empty {
+  min-height: 74px;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  color: #778190;
+  font-size: 14px;
+  letter-spacing: 0;
+  text-align: center;
+}
+
+.settings-mcp-empty.warning {
+  color: #b45309;
+}
+
+.settings-mcp-row {
+  min-height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 13px 12px 14px;
+  border-bottom: 1px solid rgba(224, 227, 233, 0.84);
+}
+
+.settings-mcp-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-mcp-main {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.settings-mcp-title-row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-mcp-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #2c3440;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-mcp-status {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 720;
+  letter-spacing: 0;
+}
+
+.settings-mcp-status.ok {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.settings-mcp-status.warning {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.15);
+}
+
+.settings-mcp-command {
+  max-width: 100%;
+  overflow: hidden;
+  color: #667085;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-mcp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-mcp-meta span {
+  min-width: 0;
+  padding: 2px 7px;
+  border: 1px solid rgba(220, 226, 235, 0.92);
+  border-radius: 999px;
+  color: #6d7685;
+  background: rgba(247, 249, 252, 0.88);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.settings-mcp-row-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.settings-mcp-gear {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  color: #a0a8b4;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-mcp-gear:hover,
+.settings-mcp-gear:focus-visible {
+  outline: 0;
+  color: #4b5565;
+  background: rgba(32, 38, 48, 0.055);
+}
+
+.settings-mcp-switch {
+  width: 35px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid rgba(204, 211, 223, 0.9);
+  border-radius: 999px;
+  background: rgba(244, 246, 249, 0.92);
+  cursor: default;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.settings-mcp-switch span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(32, 38, 48, 0.18);
+  transform: translateX(0);
+  transition: transform 0.16s ease;
+}
+
+.settings-mcp-switch.checked {
+  border-color: rgba(88, 148, 230, 0.72);
+  background: #68a6ec;
+}
+
+.settings-mcp-switch.checked span {
+  transform: translateX(13px);
+}
+
+.settings-coming-soon {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  color: #202632;
+}
+
+.settings-coming-soon svg {
+  color: #7e8793;
+}
+
+.settings-coming-soon h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 620;
+  letter-spacing: 0;
+}

@@ -14,6 +14,7 @@ export class StdioMcpClient {
         if (this.child)
             throw new Error(`MCP server already started: ${this.serverName}`);
         this.child = spawn(this.config.command, [...(this.config.args ?? [])], {
+            cwd: this.config.cwd,
             windowsHide: true,
         });
         if (!this.child.stdin || !this.child.stdout)

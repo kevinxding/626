@@ -1,0 +1,86 @@
+.plugins-workspace {
+  grid-column: 3 / 6;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 12px 12px 0;
+}
+
+.plugins-workspace-shell {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 54px minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid rgba(216, 221, 229, 0.78);
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(250, 251, 252, 0.88)),
+    radial-gradient(circle at 48% 10%, rgba(198, 210, 230, 0.16), transparent 33%);
+  box-shadow: 0 18px 58px rgba(36, 42, 54, 0.07);
+  backdrop-filter: blur(22px);
+}
+
+.plugins-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(220, 224, 232, 0.64);
+  background: rgba(255, 255, 255, 0.66);
+}
+
+.plugins-tabs {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid rgba(220, 224, 232, 0.72);
+  border-radius: 11px;
+  background: rgba(246, 247, 249, 0.72);
+}
+
+.plugins-tab {
+  height: 28px;
+  min-width: 54px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  color: #6a7280;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 520;
+  letter-spacing: 0;
+}
+
+.plugins-tab:hover,
+.plugins-tab:focus-visible,
+.plugins-tab.active {
+  outline: 0;
+  color: #111827;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 0 0 1px rgba(206, 212, 222, 0.72),
+    0 1px 2px rgba(38, 44, 55, 0.045);
+}
+
+.plugins-coming-soon {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: #202632;
+}
+
+.plugins-coming-soon svg {
+  color: #7e8793;
+}
+
+.plugins-coming-soon h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 620;
+  letter-spacing: 0;
+}

@@ -45,6 +45,7 @@ export class AgentSession {
         const maxAutoContinuationRounds = normalizeAutoContinuationRounds(input.maxAutoContinuationRounds);
         let response;
         let nextPrompt = prompt;
+        let nextPromptParts = normalizePromptParts(input.promptParts, prompt);
         let persistNextPrompt = true;
         let rounds = 0;
         let autoContinuationRounds = 0;
@@ -59,11 +60,14 @@ export class AgentSession {
                     round,
                     toolCount: tools?.length ?? 0,
                 });
+                const promptMessage = nextPrompt !== undefined && nextPromptParts
+                    ? { role: 'user', content: nextPrompt, parts: nextPromptParts }
+                    : undefined;
                 const modelRequest = {
                     model: this.model,
                     system: input.system ?? this.system,
-                    messages: toChatMessages(this.messages),
-                    prompt: nextPrompt,
+                    messages: promptMessage ? [...toChatMessages(this.messages), promptMessage] : toChatMessages(this.messages),
+                    prompt: promptMessage ? undefined : nextPrompt,
                     tools,
                     toolChoice: tools?.length ? 'auto' : undefined,
                     temperature: input.temperature ?? this.defaultTemperature ?? 0,
@@ -98,8 +102,9 @@ export class AgentSession {
                 response = modelResult.response;
                 if (nextPrompt !== undefined) {
                     if (persistNextPrompt)
-                        this.messages.push({ role: 'user', content: nextPrompt });
+                        this.messages.push(withTurnMetadata(promptMessage ?? { role: 'user', content: nextPrompt }, input, turnId));
                     nextPrompt = undefined;
+                    nextPromptParts = undefined;
                     persistNextPrompt = true;
                 }
                 const responseToolCalls = [...(response.toolCalls ?? [])];
@@ -128,14 +133,15 @@ export class AgentSession {
                     });
                 }
                 toolCalls.push(...responseToolCalls);
-                this.messages.push({
+                this.messages.push(withTurnMetadata({
                     role: 'assistant',
                     content: response.text,
                     toolCalls: responseToolCalls.length ? responseToolCalls : undefined,
-                });
+                }, input, turnId));
                 if (!responseToolCalls.length && shouldAutoContinueAssistantResponse(response.text) && autoContinuationRounds < maxAutoContinuationRounds) {
                     autoContinuationRounds += 1;
                     nextPrompt = buildAutoContinuationPrompt(response.text);
+                    nextPromptParts = undefined;
                     persistNextPrompt = false;
                     continue;
                 }
@@ -158,11 +164,11 @@ export class AgentSession {
                             content: message,
                         };
                         toolResults.push(result);
-                        this.messages.push({
+                        this.messages.push(withTurnMetadata({
                             role: 'tool',
                             content: result.content,
                             toolCallId: result.toolUseId,
-                        });
+                        }, input, turnId));
                     }
                     break;
                 }
@@ -170,11 +176,11 @@ export class AgentSession {
                 const toolUses = responseToolCalls.map(toToolUse);
                 for await (const update of runTools(toolUses, input.toolRegistry, input.toolContext)) {
                     toolResults.push(update.result);
-                    this.messages.push({
+                    this.messages.push(withTurnMetadata({
                         role: 'tool',
                         content: update.result.content,
                         toolCallId: update.result.toolUseId,
-                    });
+                    }, input, turnId));
                 }
             }
             if (!response)
@@ -222,9 +228,26 @@ function toChatMessages(messages) {
     return messages.map((message) => ({
         role: message.role,
         content: message.content,
+        parts: message.parts,
         toolCallId: message.toolCallId,
         toolCalls: message.toolCalls,
     }));
+}
+function withTurnMetadata(message, input, turnId) {
+    return {
+        ...message,
+        ...(input.toolContext?.runId ? { runId: input.toolContext.runId } : {}),
+        turnId,
+    };
+}
+function normalizePromptParts(parts, prompt) {
+    if (!Array.isArray(parts) || !parts.some(part => part?.type === 'file'))
+        return undefined;
+    const fileParts = parts.filter(part => part?.type === 'file');
+    return [
+        { type: 'text', text: prompt },
+        ...fileParts,
+    ];
 }
 function toolSpecsForRegistry(registry) {
     return registry.tools.map(tool => ({
