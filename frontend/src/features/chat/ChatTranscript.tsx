@@ -1,22 +1,106 @@
-import { useEffect, useRef, useState } from 'react'
+import { isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy, Files, Maximize2, X } from 'lucide-react'
 import { ActivityTimeline } from '../activity/ActivityTimeline'
 import { isVisibleActivityPart } from '../activity/activityVisibility'
+import type { ActivityPart, AssistantTimelinePart } from '../activity/activityTypes'
 import { isImageAttachment, formatAttachmentSize } from './chatAttachments'
 import { assistantThinkingText } from './chatRuntime'
 import type { ChatMessage, MessageAttachment } from './chatTypes'
 
+const extractTextContent = (node: ReactNode): string => {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
+  }
+
+  if (Array.isArray(node)) {
+    return node.map(extractTextContent).join('')
+  }
+
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractTextContent(node.props.children)
+  }
+
+  return ''
+}
+
+const copyTextToClipboard = async (text: string) => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    try {
+      document.execCommand('copy')
+    } finally {
+      document.body.removeChild(textarea)
+    }
+  }
+}
+
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false)
+  const codeText = extractTextContent(children).replace(/\n$/u, '')
+
+  const copyCode = async () => {
+    if (!codeText) return
+
+    await copyTextToClipboard(codeText)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1200)
+  }
+
+  return (
+    <div className="markdown-code-block">
+      <button
+        className="markdown-code-copy"
+        type="button"
+        aria-label={copied ? 'Code copied' : 'Copy code'}
+        title={copied ? 'Copied' : 'Copy'}
+        onClick={() => void copyCode()}
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+      </button>
+      <pre>{children}</pre>
+    </div>
+  )
+}
+
 function AssistantMarkdown({ text }: { text: string }) {
   return (
     <div className="assistant-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={{
+          pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+        }}
+      >
         {text}
       </ReactMarkdown>
     </div>
   )
+}
+
+function AssistantThinkingIndicator() {
+  return (
+    <div className="assistant-thinking-line" aria-label="Thinking">
+      <span className="thinking-shimmer-text">Thinking...</span>
+    </div>
+  )
+}
+
+const isAssistantTextContent = (text: string) => {
+  const trimmedText = text.trim()
+
+  return trimmedText.length > 0 && trimmedText !== assistantThinkingText
 }
 
 export function MessageAttachmentGrid({
@@ -70,39 +154,147 @@ export function MessageAttachmentGrid({
   )
 }
 
-function AssistantTimelineContent({ message }: { message: ChatMessage }) {
+function AssistantTimelineContent({ message, thinking }: { message: ChatMessage; thinking: boolean }) {
   const timelineParts = message.timelineParts ?? []
   const hasTimelineParts = timelineParts.some((part) =>
-    part.type === 'text' ? part.text.length > 0 : isVisibleActivityPart(part.activity),
+    part.type === 'text' ? isAssistantTextContent(part.text) : isVisibleActivityPart(part.activity),
   )
 
   if (!hasTimelineParts) {
     const visibleActivities = (message.activities ?? []).filter(isVisibleActivityPart)
+    const thinkingOnly = thinking && message.text.trim() === assistantThinkingText
+    const hasAssistantText = isAssistantTextContent(message.text)
+    const showTrailingThinking = thinking && isAssistantTextContent(message.text)
 
     return (
       <>
-        {visibleActivities.length > 0 ? <ActivityTimeline activities={visibleActivities} /> : null}
-        <AssistantMarkdown text={message.text} />
+        {visibleActivities.length > 0 ? <ActivityTimeline activities={visibleActivities} running={thinking && !hasAssistantText} /> : null}
+        {thinkingOnly ? <AssistantThinkingIndicator /> : <AssistantMarkdown text={message.text} />}
+        {showTrailingThinking ? <AssistantThinkingIndicator /> : null}
       </>
     )
   }
 
+  const renderParts = groupAssistantTimelineParts(timelineParts)
+  const showTrailingThinking = thinking && lastVisibleTimelinePartIsText(renderParts)
+  const lastActivityPartIndex = findLastActivityRenderPartIndex(renderParts)
+
   return (
     <>
-      {timelineParts.map((part) =>
+      {renderParts.map((part, partIndex) =>
         part.type === 'text' ? (
           part.text ? <AssistantMarkdown key={part.id} text={part.text} /> : null
         ) : (
-          <ActivityTimeline key={part.id} activities={[part.activity]} />
+          <ActivityTimeline key={part.id} activities={part.activities} running={thinking && partIndex === lastActivityPartIndex} />
         ),
       )}
+      {showTrailingThinking ? <AssistantThinkingIndicator /> : null}
     </>
   )
 }
 
-export function ChatTranscript({ messages }: { messages: ChatMessage[] }) {
+type AssistantTimelineRenderPart =
+  | Extract<AssistantTimelinePart, { type: 'text' }>
+  | { id: string; type: 'activities'; activities: ActivityPart[] }
+
+const groupAssistantTimelineParts = (timelineParts: AssistantTimelinePart[]): AssistantTimelineRenderPart[] => {
+  const parts: AssistantTimelineRenderPart[] = []
+  let activityBuffer: ActivityPart[] = []
+
+  const flushActivities = () => {
+    if (!activityBuffer.length) return
+    parts.push({
+      id: createActivityGroupRenderId(activityBuffer),
+      type: 'activities',
+      activities: activityBuffer,
+    })
+    activityBuffer = []
+  }
+
+  for (const part of timelineParts) {
+    if (part.type === 'activity') {
+      if (isVisibleActivityPart(part.activity)) {
+        activityBuffer.push(part.activity)
+      }
+      continue
+    }
+
+    flushActivities()
+    parts.push(part)
+  }
+
+  flushActivities()
+
+  return parts
+}
+
+const lastVisibleTimelinePartIsText = (parts: AssistantTimelineRenderPart[]) => {
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]
+
+    if (part.type === 'text') {
+      if (isAssistantTextContent(part.text)) return true
+      continue
+    }
+
+    if (part.activities.some(isVisibleActivityPart)) return false
+  }
+
+  return false
+}
+
+const findLastActivityRenderPartIndex = (parts: AssistantTimelineRenderPart[]) => {
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    if (parts[index].type === 'activities') return index
+  }
+
+  return -1
+}
+
+const createActivityGroupRenderId = (activities: ActivityPart[]) => {
+  const first = activities[0]?.id ?? 'start'
+  const last = activities[activities.length - 1]?.id ?? 'end'
+
+  return `activities:${activities.length}:${first}:${last}`
+}
+
+export function ChatTranscript({
+  messages,
+  conversationKey,
+  activeAssistantMessageId,
+}: {
+  messages: ChatMessage[]
+  conversationKey: string
+  activeAssistantMessageId?: number
+}) {
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null)
+  const [copiedTimestampMessageId, setCopiedTimestampMessageId] = useState<number | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
+  const lastConversationKeyRef = useRef<string | null>(null)
+  const pendingInitialScrollRef = useRef(true)
+  const lastMessageId = messages[messages.length - 1]?.id
+
+  useLayoutEffect(() => {
+    if (lastConversationKeyRef.current !== conversationKey) {
+      lastConversationKeyRef.current = conversationKey
+      pendingInitialScrollRef.current = true
+    }
+
+    if (!pendingInitialScrollRef.current || messages.length === 0) return
+
+    const transcript = transcriptRef.current
+    if (!transcript) return
+
+    const scrollToBottom = () => {
+      transcript.scrollTo({ top: transcript.scrollHeight, behavior: 'auto' })
+    }
+
+    scrollToBottom()
+    window.requestAnimationFrame(() => {
+      scrollToBottom()
+      pendingInitialScrollRef.current = false
+    })
+  }, [conversationKey, messages.length, lastMessageId])
 
   useEffect(() => {
     const transcript = transcriptRef.current
@@ -117,25 +309,20 @@ export function ChatTranscript({ messages }: { messages: ChatMessage[] }) {
   }, [messages])
 
   const copyMessage = async (message: ChatMessage) => {
-    try {
-      await navigator.clipboard.writeText(message.text)
-    } catch {
-      const textarea = document.createElement('textarea')
-      textarea.value = message.text
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      try {
-        document.execCommand('copy')
-      } finally {
-        document.body.removeChild(textarea)
-      }
-    }
+    await copyTextToClipboard(message.text)
 
     setCopiedMessageId(message.id)
     window.setTimeout(() => {
       setCopiedMessageId((currentMessageId) => (currentMessageId === message.id ? null : currentMessageId))
+    }, 1200)
+  }
+
+  const copyMessageTimestamp = async (message: ChatMessage) => {
+    await copyTextToClipboard(message.time)
+
+    setCopiedTimestampMessageId(message.id)
+    window.setTimeout(() => {
+      setCopiedTimestampMessageId((currentMessageId) => (currentMessageId === message.id ? null : currentMessageId))
     }, 1200)
   }
 
@@ -154,15 +341,38 @@ export function ChatTranscript({ messages }: { messages: ChatMessage[] }) {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22 }}
               >
-                <div className="user-bubble">
-                  {message.text ? <div>{message.text}</div> : null}
-                  <MessageAttachmentGrid attachments={message.attachments} />
+                <div className="user-message">
+                  <div className="user-bubble">
+                    {message.text ? <div>{message.text}</div> : null}
+                    <MessageAttachmentGrid attachments={message.attachments} />
+                  </div>
+                  <div className="message-actions user-message-actions" aria-label="message actions">
+                    <button
+                      className="message-action-button"
+                      type="button"
+                      aria-label={copiedMessageId === message.id ? 'Message copied' : 'Copy message'}
+                      title={copiedMessageId === message.id ? 'Copied' : 'Copy'}
+                      onClick={() => void copyMessage(message)}
+                    >
+                      {copiedMessageId === message.id ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                    <button
+                      className="message-time-button"
+                      type="button"
+                      aria-label={copiedTimestampMessageId === message.id ? 'Timestamp copied' : 'Copy timestamp'}
+                      title={copiedTimestampMessageId === message.id ? 'Copied' : 'Copy timestamp'}
+                      onClick={() => void copyMessageTimestamp(message)}
+                    >
+                      {message.time}
+                    </button>
+                  </div>
                 </div>
               </motion.div>
             )
           }
 
-          const complete = message.text !== assistantThinkingText && !message.streaming
+          const generating = Boolean(message.streaming || message.id === activeAssistantMessageId)
+          const complete = message.text !== assistantThinkingText && !generating
           const latest = complete && message.id === lastAssistantMessageId
           const actionClass = complete ? (latest ? 'assistant-latest' : 'assistant-history') : 'assistant-generating'
 
@@ -175,7 +385,7 @@ export function ChatTranscript({ messages }: { messages: ChatMessage[] }) {
               transition={{ duration: 0.24 }}
             >
               <div className="assistant-reply">
-                <AssistantTimelineContent message={message} />
+                <AssistantTimelineContent message={message} thinking={generating} />
                 {complete ? (
                   <div className="message-actions" aria-label="message actions">
                     <button

@@ -30,7 +30,6 @@ export type SmoothWriterState = {
   queue: string
   timer: number | null
   completed: boolean
-  pendingActivities: ActivityPart[]
 }
 
 export type ComposerSendPayload = {

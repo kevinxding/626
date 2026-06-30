@@ -245,6 +245,15 @@ function validateProjectConfig(config, source) {
                 assertOptionalString(channel.chatIdEnv, `${source}.gateway.channels.${id}.chatIdEnv`);
                 assertOptionalString(channel.webhookEnv, `${source}.gateway.channels.${id}.webhookEnv`);
                 assertOptionalString(channel.ingressSecretEnv, `${source}.gateway.channels.${id}.ingressSecretEnv`);
+                assertOptionalString(channel.appId, `${source}.gateway.channels.${id}.appId`);
+                assertOptionalString(channel.appSecret, `${source}.gateway.channels.${id}.appSecret`);
+                assertOptionalString(channel.appIdEnv, `${source}.gateway.channels.${id}.appIdEnv`);
+                assertOptionalString(channel.appSecretEnv, `${source}.gateway.channels.${id}.appSecretEnv`);
+                assertOptionalString(channel.domain, `${source}.gateway.channels.${id}.domain`);
+                assertOptionalBoolean(channel.allowAllUsers, `${source}.gateway.channels.${id}.allowAllUsers`);
+                assertOptionalBoolean(channel.allowGroupMessages, `${source}.gateway.channels.${id}.allowGroupMessages`);
+                assertOptionalBoolean(channel.groupSessionsPerUser, `${source}.gateway.channels.${id}.groupSessionsPerUser`);
+                assertOptionalPositiveInteger(channel.replyChunkChars, `${source}.gateway.channels.${id}.replyChunkChars`);
                 if (channel.allowedUsers !== undefined)
                     assertStringList(channel.allowedUsers, `${source}.gateway.channels.${id}.allowedUsers`);
             }

@@ -154,6 +154,10 @@ function App() {
         onOpenChat={openChat}
         onOpenHeartbeat={() => setActiveView('heartbeat')}
         onOpenSettings={() => setActiveView('settings')}
+        onOpenDeviceSync={() => {
+          setActiveSetting('device-sync')
+          setActiveView('settings')
+        }}
         onCloseSettings={() => setActiveView('chat')}
         onOpenPlugins={() => setActiveView('plugins')}
         onSettingChange={setActiveSetting}

@@ -422,7 +422,7 @@
   gap: 4px;
   padding: 0 3px 0 8px;
   border-radius: 9px;
-  color: #59616e;
+  color: #3f4651;
 }
 
 .sidebar-chat-main {
@@ -441,6 +441,27 @@
   cursor: pointer;
   text-align: left;
   padding-right: 58px;
+}
+
+.sidebar-chat-time,
+.nested-chat-time {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  z-index: 2;
+  max-width: 52px;
+  overflow: hidden;
+  color: #9aa1ac;
+  font-size: 12px;
+  line-height: 1;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%);
+  transition: none;
 }
 
 .sidebar-chat-actions {
@@ -501,7 +522,7 @@
   gap: 8px;
   padding: 0 4px 0 0;
   border-radius: 9px;
-  color: #49505c;
+  color: #707986;
   cursor: pointer;
 }
 
@@ -653,7 +674,7 @@
   gap: 3px;
   padding: 0 3px 0 9px;
   border-radius: 8px;
-  color: #6b7280;
+  color: #3f4651;
 }
 
 .nested-chat-main {
@@ -671,7 +692,12 @@
   background: transparent;
   cursor: pointer;
   text-align: left;
-  padding-right: 38px;
+  padding-right: 52px;
+}
+
+.nested-chat-time {
+  right: 7px;
+  max-width: 46px;
 }
 
 .nested-chat-actions {
@@ -730,6 +756,14 @@
   opacity: 1;
   pointer-events: auto;
   transform: translateY(-50%);
+}
+
+.sidebar-chat-row:hover .sidebar-chat-time,
+.sidebar-chat-row:focus-within .sidebar-chat-time,
+.nested-chat:hover .nested-chat-time,
+.nested-chat:focus-within .nested-chat-time {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .project-chevron {

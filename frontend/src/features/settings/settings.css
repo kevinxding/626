@@ -281,6 +281,137 @@
   background: rgba(255, 255, 255, 0.72);
 }
 
+.device-sync-content {
+  width: min(900px, calc(100% - 56px));
+}
+
+.device-sync-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+}
+
+.device-sync-provider-list,
+.device-sync-form {
+  border: 1px solid rgba(218, 222, 229, 0.86);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.device-sync-provider-list {
+  padding: 8px;
+}
+
+.device-sync-provider {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 0;
+  border-radius: 9px;
+  color: #303744;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.device-sync-provider.active,
+.device-sync-provider:hover,
+.device-sync-provider:focus-visible {
+  outline: 0;
+  background: rgba(32, 38, 48, 0.06);
+}
+
+.device-sync-provider span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.device-sync-provider strong,
+.device-sync-form-head h2 {
+  margin: 0;
+  color: #202632;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.device-sync-provider small,
+.device-sync-form-head p {
+  margin: 0;
+  color: #7b8492;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.device-sync-form {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.device-sync-form-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.device-sync-grid {
+  grid-template-columns: 1fr;
+}
+
+.provider-field textarea {
+  min-height: 88px;
+  resize: vertical;
+  padding: 10px 11px;
+  border: 1px solid rgba(209, 216, 227, 0.9);
+  border-radius: 10px;
+  color: #202632;
+  background: rgba(255, 255, 255, 0.92);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.provider-field textarea:focus {
+  outline: 0;
+  border-color: rgba(87, 139, 221, 0.85);
+  box-shadow: 0 0 0 3px rgba(87, 139, 221, 0.12);
+}
+
+.device-sync-toggles {
+  display: grid;
+  gap: 8px;
+  color: #4f5968;
+  font-size: 13px;
+}
+
+.device-sync-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-sync-status {
+  padding: 10px 11px;
+  border: 1px solid rgba(205, 214, 226, 0.78);
+  border-radius: 10px;
+  color: #3d4654;
+  background: rgba(246, 248, 251, 0.9);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.device-sync-status.failed {
+  border-color: rgba(236, 154, 145, 0.82);
+  color: #a44138;
+  background: rgba(255, 245, 244, 0.92);
+}
+
 .settings-mcp-empty {
   min-height: 74px;
   display: grid;

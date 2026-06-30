@@ -9,12 +9,12 @@ import {
   ExternalLink,
   GitBranch,
   MessageSquarePlus,
-  MessagesSquare,
   MoreHorizontal,
   Pin,
 } from 'lucide-react'
 import {
   clearThreadGoal,
+  compactConversation,
   continueThreadGoal,
   createConversation,
   loadConversationEvents,
@@ -32,7 +32,6 @@ import {
 } from '../../backendApi'
 import type { ActiveChat } from '../app/appTypes'
 import { getActiveProjectName } from '../app/chatIdentity'
-import type { AssistantTimelinePart } from '../activity/activityTypes'
 import type { ContextUsage } from '../context/contextUsage'
 import {
   agentEventString,
@@ -44,13 +43,11 @@ import {
   extractContextUsageFromEvent,
   getAgentRunEventType,
   getApprovalEventId,
-  hasAssistantTimelineActivity,
   mergeLoadedMessagesWithCurrent,
   normalizeActivityPart,
   normalizeGoalEventSummary,
   normalizePendingApproval,
   replaceAssistantTimelineText,
-  timelineEndsAtTextBoundary,
   upsertActivityPart,
   upsertAssistantTimelineActivity,
 } from './activityEventMapping'
@@ -74,11 +71,17 @@ type ActiveRunState = {
   stopping: boolean
 }
 
+const approvalSyncBaseDelayMs = 3000
+const approvalSyncMaxDelayMs = 30000
+
+const describeRequestError = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; onChatTitleUpdate?: (chatId: string, threadId: string, title: string) => void }) {
   const [messagesByChat, setMessagesByChat] = useState<Record<string, ChatMessage[]>>({})
   const [conversationIdsByChat, setConversationIdsByChat] = useState<Record<string, string>>({})
   const [attachedGoal, setAttachedGoal] = useState<AttachedGoal | null>(null)
   const [pendingApprovals, setPendingApprovals] = useState<Record<string, PendingApprovalItem>>({})
+  const [approvalSyncIssue, setApprovalSyncIssue] = useState<string | undefined>()
   const [contextUsageByChat, setContextUsageByChat] = useState<Record<string, ContextUsage>>({})
   const [activeRunsByChat, setActiveRunsByChat] = useState<Record<string, ActiveRunState>>({})
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
@@ -208,38 +211,6 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     }
   }, [])
 
-  const flushPendingActivitiesIntoTimeline = (
-    assistantId: number,
-    timelineParts: AssistantTimelinePart[] | undefined,
-  ): AssistantTimelinePart[] => {
-    const writer = smoothWritersRef.current.get(assistantId)
-    if (!writer?.pendingActivities.length) return timelineParts ?? []
-
-    let nextTimelineParts = timelineParts ?? []
-    for (const activityPart of writer.pendingActivities) {
-      nextTimelineParts = upsertAssistantTimelineActivity(nextTimelineParts, activityPart)
-    }
-    writer.pendingActivities = []
-    return nextTimelineParts
-  }
-
-  const flushPendingAssistantActivities = (assistantId: number) => {
-    const writer = smoothWritersRef.current.get(assistantId)
-    if (!writer?.pendingActivities.length) return
-
-    setMessagesByChat((currentMessagesByChat) => ({
-      ...currentMessagesByChat,
-      [activeChat.id]: (currentMessagesByChat[activeChat.id] ?? initialMessages).map((message) =>
-        message.id === assistantId
-          ? {
-              ...message,
-              timelineParts: flushPendingActivitiesIntoTimeline(assistantId, message.timelineParts),
-            }
-          : message,
-      ),
-    }))
-  }
-
   const updateAssistantMessage = (assistantId: number, nextText: string, append = false) => {
     setMessagesByChat((currentMessagesByChat) => ({
       ...currentMessagesByChat,
@@ -249,15 +220,11 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
         const nextTimelineParts = append
           ? appendAssistantTimelineText(message.timelineParts, nextText)
           : replaceAssistantTimelineText(message.timelineParts, nextText)
-        const timelineParts =
-          !append || timelineEndsAtTextBoundary(nextTimelineParts)
-            ? flushPendingActivitiesIntoTimeline(assistantId, nextTimelineParts)
-            : nextTimelineParts
 
         return {
           ...message,
           text: append ? (message.text === assistantThinkingText ? '' : message.text) + nextText : nextText,
-          timelineParts,
+          timelineParts: nextTimelineParts,
           streaming: append ? message.streaming : false,
         }
       }),
@@ -281,6 +248,20 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     }))
   }
 
+  const flushSmoothWriterQueue = (assistantId: number) => {
+    const writer = smoothWritersRef.current.get(assistantId)
+    if (!writer?.queue) return
+
+    if (writer.timer !== null) {
+      window.clearTimeout(writer.timer)
+      writer.timer = null
+    }
+
+    const queuedText = writer.queue
+    writer.queue = ''
+    updateAssistantMessage(assistantId, queuedText, true)
+  }
+
   const refreshAssistantActivities = (conversationId: string) => {
     void loadConversationEvents(conversationId).then((loadedEvents) => {
       if (!loadedEvents?.length) return
@@ -302,6 +283,8 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     const runId = eventRunId(event)
     const turnId = eventTurnId(event)
 
+    flushSmoothWriterQueue(assistantId)
+
     setMessagesByChat((currentMessagesByChat) => ({
       ...currentMessagesByChat,
       [activeChat.id]: (currentMessagesByChat[activeChat.id] ?? initialMessages).map((message) => {
@@ -312,24 +295,10 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
 
         if (!matchesAssistant) return message
 
-        const writer = smoothWritersRef.current.get(assistantId)
         const scopedMessage = {
           ...message,
           runId: runId ?? message.runId,
           turnId: turnId ?? message.turnId,
-        }
-        const shouldDeferActivity =
-          Boolean(writer) &&
-          !writer?.completed &&
-          !hasAssistantTimelineActivity(scopedMessage.timelineParts, activityPart.id) &&
-          !timelineEndsAtTextBoundary(scopedMessage.timelineParts)
-
-        if (shouldDeferActivity && writer) {
-          writer.pendingActivities = upsertActivityPart(writer.pendingActivities, activityPart)
-          return {
-            ...scopedMessage,
-            activities: upsertActivityPart(scopedMessage.activities, activityPart),
-          }
         }
 
         return {
@@ -364,7 +333,6 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     writer.timer = null
     if (!writer.queue) {
       if (writer.completed) {
-        flushPendingAssistantActivities(assistantId)
         setAssistantStreaming(assistantId, false)
         smoothWritersRef.current.delete(assistantId)
       }
@@ -381,15 +349,13 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     }
 
     if (writer.completed) {
-      flushPendingAssistantActivities(assistantId)
       setAssistantStreaming(assistantId, false)
       smoothWritersRef.current.delete(assistantId)
     }
   }
 
   const enqueueSmoothAssistantText = (assistantId: number, delta: string) => {
-    const writer =
-      smoothWritersRef.current.get(assistantId) ?? { queue: '', timer: null, completed: false, pendingActivities: [] }
+    const writer = smoothWritersRef.current.get(assistantId) ?? { queue: '', timer: null, completed: false }
     writer.queue += delta
     smoothWritersRef.current.set(assistantId, writer)
     scheduleSmoothWriter(assistantId)
@@ -442,19 +408,45 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
 
   useEffect(() => {
     let active = true
+    let failureCount = 0
+    let timeoutId: number | undefined
+
+    const scheduleSync = (delayMs: number) => {
+      timeoutId = window.setTimeout(syncApprovals, delayMs)
+    }
 
     const syncApprovals = () => {
-      if (active) {
-        void reconcilePendingApprovals()
+      if (!active) {
+        return
       }
+
+      void reconcilePendingApprovals()
+        .then(() => {
+          if (!active) return
+          failureCount = 0
+          setApprovalSyncIssue(undefined)
+          scheduleSync(approvalSyncBaseDelayMs)
+        })
+        .catch((error) => {
+          if (!active) return
+          failureCount += 1
+          setApprovalSyncIssue(`Approval sync is disconnected. ${describeRequestError(error)}`)
+
+          const retryDelayMs = Math.min(
+            approvalSyncMaxDelayMs,
+            approvalSyncBaseDelayMs * 2 ** Math.min(failureCount, 3),
+          )
+          scheduleSync(retryDelayMs)
+        })
     }
 
     syncApprovals()
-    const intervalId = window.setInterval(syncApprovals, 3000)
 
     return () => {
       active = false
-      window.clearInterval(intervalId)
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId)
+      }
     }
   }, [activeConversationId])
 
@@ -834,6 +826,76 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     })()
   }
 
+  const handleCompact = async (payload: { modelId?: string }) => {
+    const chatId = activeChat.id
+    if (activeRunsByChat[chatId]) {
+      return
+    }
+
+    const assistantId = createClientMessageId()
+
+    setMessagesByChat((currentMessagesByChat) => {
+      const currentMessages = currentMessagesByChat[chatId] ?? initialMessages
+
+      return {
+        ...currentMessagesByChat,
+        [chatId]: [
+          ...currentMessages,
+          { id: assistantId, role: 'assistant', text: 'Compacting context...', time: formatMessageTime(), activities: [], timelineParts: [], streaming: true },
+        ],
+      }
+    })
+
+    try {
+      const conversationId = await ensureConversationId()
+
+      if (!conversationId) {
+        updateAssistantMessage(assistantId, backendUnavailableReply)
+        return
+      }
+
+      const result = await compactConversation(conversationId, payload)
+
+      if (!result?.ok) {
+        updateAssistantMessage(assistantId, 'Context compaction failed.')
+        return
+      }
+
+      const compaction = result.compaction
+      const detail = compaction
+        ? [
+            `covered ${compaction.coveredMessageCount ?? 0} messages`,
+            `retained ${compaction.retainedMessageCount ?? 0}`,
+            `replacement ${compaction.replacementMessageCount ?? 0}`,
+            `window ${compaction.windowId ?? '-'}`,
+          ].join(', ')
+        : 'completed'
+
+      updateAssistantMessage(assistantId, `Context compacted: ${detail}.`)
+      const resultThreadId = result.threadId ?? conversationId
+      const loadedEvents = await loadConversationEvents(resultThreadId)
+      const loadedContextUsage = deriveContextUsageFromEvents(loadedEvents)
+
+      if (loadedContextUsage) {
+        setContextUsageByChat((currentUsageByChat) => ({
+          ...currentUsageByChat,
+          [chatId]: loadedContextUsage,
+        }))
+      }
+
+      refreshAssistantActivities(resultThreadId)
+      refreshActiveChatTitle(resultThreadId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      updateAssistantMessage(
+        assistantId,
+        /enough compactable history/i.test(message)
+          ? 'Context is still small. There is not enough earlier history to compact yet.'
+          : message || backendUnavailableReply,
+      )
+    }
+  }
+
   const handleStopRun = () => {
     const chatId = activeChat.id
     const run = activeRunsByChat[chatId]
@@ -865,7 +927,6 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
     <main className="main-chat">
       <header className="chat-header">
         <div className="conversation-tab">
-          <MessagesSquare size={16} />
           <span>{activeChat.title}</span>
         </div>
         <div className="chat-more-wrap">
@@ -929,10 +990,15 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
       </header>
 
       <section className="chat-canvas" aria-label={`${activeChat.title} content`}>
-        <ChatTranscript messages={messages} />
+        <ChatTranscript
+          messages={messages}
+          conversationKey={activeChat.id}
+          activeAssistantMessageId={activeRun?.assistantId}
+        />
 
         <Composer
           onSend={handleSend}
+          onCompact={handleCompact}
           goal={visibleAttachedGoal}
           onCreateGoal={handleCreateGoal}
           onToggleGoalPaused={handleToggleGoalPaused}
@@ -944,6 +1010,7 @@ function MainChat({ activeChat, onChatTitleUpdate }: { activeChat: ActiveChat; o
           onStop={handleStopRun}
           pendingApprovals={visiblePendingApprovals}
           onApprovalDecision={handleApprovalDecision}
+          systemStatus={approvalSyncIssue}
         />
       </section>
     </main>

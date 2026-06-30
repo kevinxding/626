@@ -205,6 +205,7 @@ export class QueryEngine {
             compactionId: context.stats.compactionId,
             compactionWindowId: context.stats.compactionWindowId,
             compactedMessageCount: context.stats.compactedMessageCount,
+            replacementMessageCount: context.stats.replacementMessageCount,
             tokenBudget: tokenBudget.stats,
             contextNotes: context.contextNotes,
         });

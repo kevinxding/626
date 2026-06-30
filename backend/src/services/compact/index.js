@@ -1,5 +1,5 @@
 import { resolveDefaultModel } from '../config/index.js';
-import { buildContextRectangles, estimateMessages, selectRecentContextRectangles, } from '../contextBuilder/index.js';
+import { buildContextRectangles, compactionReplacementMessages, createCompactionSummaryMessage, estimateMessages, selectRecentContextRectangles, } from '../contextBuilder/index.js';
 import { eventBase } from '../events/index.js';
 import { generateText } from '../llm/client.js';
 import { modelMetadata, } from '../threadStore/index.js';
@@ -9,6 +9,7 @@ export const DEFAULT_AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 3;
 const DEFAULT_MAX_CONTEXT_CHARS = 60_000;
 const DEFAULT_MIN_RECENT_MESSAGES = 12;
 const DEFAULT_MAX_SUMMARY_CHARS = 12_000;
+const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 export function shouldAutoCompactThread(input) {
     const maxContextChars = input.context?.maxContextChars ?? DEFAULT_MAX_CONTEXT_CHARS;
     const thresholdRatio = input.autoCompact?.thresholdRatio ?? DEFAULT_AUTO_COMPACT_THRESHOLD_RATIO;
@@ -16,7 +17,7 @@ export function shouldAutoCompactThread(input) {
     const latest = latestSuccessfulCompaction(input.compactions ?? []);
     const activeMessages = latest
         ? [
-            compactionSummaryMessage(latest),
+            ...compactionReplacementMessages(latest),
             ...input.messages.slice(Math.min(latest.coveredMessageCount, input.messages.length)),
         ]
         : [...input.messages];
@@ -75,6 +76,12 @@ export async function compactThreadHistory(input) {
             retry: false,
         });
         const summary = normalizeSummary(response.text);
+        const replacementMessages = buildCompactedReplacementMessages({
+            messages: messages.slice(0, plan.coveredMessageCount),
+            summary,
+            compactionId,
+            windowId,
+        });
         const compaction = {
             compactionId,
             threadId: input.threadId,
@@ -89,6 +96,9 @@ export async function compactThreadHistory(input) {
             retainedMessageCount: messages.length - plan.coveredMessageCount,
             summary,
             summaryChars: summary.length,
+            replacementMessages,
+            replacementMessageCount: replacementMessages.length,
+            retainedUserMessageCount: Math.max(0, replacementMessages.length - 1),
             inputEstimatedChars: plan.inputEstimatedChars,
             outputModel: modelMetadata(model),
             status: 'completed',
@@ -103,6 +113,8 @@ export async function compactThreadHistory(input) {
             coveredMessageCount: compaction.coveredMessageCount,
             retainedMessageCount: compaction.retainedMessageCount,
             summaryChars: compaction.summaryChars,
+            replacementMessageCount: compaction.replacementMessageCount,
+            retainedUserMessageCount: compaction.retainedUserMessageCount,
             inputEstimatedChars: compaction.inputEstimatedChars,
             outputModel: compaction.outputModel,
         });
@@ -147,7 +159,7 @@ export function isContextLengthError(error) {
 function planCompaction(input) {
     const baseCoveredMessageCount = Math.min(input.latest?.coveredMessageCount ?? 0, input.messages.length);
     const messagesAfterLatest = input.messages.slice(baseCoveredMessageCount);
-    const fixedChars = input.latest ? estimateMessages([compactionSummaryMessage(input.latest)]) : 0;
+    const fixedChars = input.latest ? estimateMessages(compactionReplacementMessages(input.latest)) : 0;
     const rectangles = buildContextRectangles(messagesAfterLatest);
     const retainedRectangles = selectRecentContextRectangles(rectangles, input.targetContextChars, input.minRecentMessages, fixedChars);
     const additionalCoveredMessageCount = retainedRectangles[0]?.startIndex ?? messagesAfterLatest.length;
@@ -164,10 +176,14 @@ function planCompaction(input) {
 }
 function compactSystemPrompt(existingSystem) {
     const parts = [
-        'You compact an agent conversation into a durable working summary.',
-        'Preserve user goals, decisions, constraints, file paths, commands, tool results, open questions, and next steps.',
+        'You are performing a CONTEXT CHECKPOINT COMPACTION.',
+        'Create a handoff summary for another LLM that will resume the task.',
+        'Include current progress and key decisions made.',
+        'Include important context, constraints, or user preferences.',
+        'Include what remains to be done as clear next steps.',
+        'Include any critical data, examples, file paths, commands, tool results, or references needed to continue.',
         'Do not include secrets, API keys, tokens, or passwords.',
-        'Write concise plain text that can replace earlier conversation history.',
+        'Be concise, structured, and focused on helping the next LLM seamlessly continue the work.',
     ];
     if (existingSystem) {
         parts.push('Current system instructions for context only:');
@@ -200,17 +216,64 @@ function normalizeSummary(text) {
         ? trimmed
         : `${trimmed.slice(0, DEFAULT_MAX_SUMMARY_CHARS)}\n[truncated ${trimmed.length - DEFAULT_MAX_SUMMARY_CHARS} chars]`;
 }
-function compactionSummaryMessage(compaction) {
-    return {
-        role: 'user',
-        content: [
-            '[compaction summary]',
-            `compactionId: ${compaction.compactionId}`,
-            `windowId: ${compaction.windowId}`,
-            compaction.summary,
-            '[/compaction summary]',
-        ].join('\n'),
-    };
+function buildCompactedReplacementMessages(input) {
+    const retainedUsers = selectRecentUserMessages(input.messages, COMPACT_USER_MESSAGE_MAX_TOKENS);
+    return [
+        ...retainedUsers,
+        createCompactionSummaryMessage({
+            compactionId: input.compactionId,
+            windowId: input.windowId,
+            summary: input.summary,
+        }),
+    ];
+}
+function selectRecentUserMessages(messages, maxTokens) {
+    if (maxTokens <= 0)
+        return [];
+    const selected = [];
+    let remainingTokens = maxTokens;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const message = messages[index];
+        if (message.role !== 'user' || isCompactionSummary(message.content))
+            continue;
+        const normalized = {
+            role: 'user',
+            content: redactSensitiveText(message.content),
+        };
+        const tokenCount = estimateTextTokens(normalized.content);
+        if (tokenCount <= remainingTokens) {
+            selected.push(normalized);
+            remainingTokens -= Math.max(1, tokenCount);
+            continue;
+        }
+        const truncated = truncateTextToApproxTokens(normalized.content, remainingTokens);
+        if (truncated) {
+            selected.push({
+                role: 'user',
+                content: truncated,
+            });
+        }
+        break;
+    }
+    return selected.reverse();
+}
+function isCompactionSummary(value) {
+    return typeof value === 'string' && value.startsWith('[compaction summary]');
+}
+function estimateTextTokens(value) {
+    return Math.max(1, Math.ceil(value.length / 4));
+}
+function truncateTextToApproxTokens(value, maxTokens) {
+    if (maxTokens <= 0)
+        return '';
+    const maxChars = maxTokens * 4;
+    if (value.length <= maxChars)
+        return value;
+    if (maxChars <= 40)
+        return value.slice(0, maxChars);
+    const headChars = Math.floor((maxChars - 28) / 2);
+    const tailChars = Math.max(0, maxChars - 28 - headChars);
+    return `${value.slice(0, headChars)}[... truncated ...]${value.slice(value.length - tailChars)}`;
 }
 function latestSuccessfulCompaction(compactions) {
     for (let index = compactions.length - 1; index >= 0; index -= 1) {

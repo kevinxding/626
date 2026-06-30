@@ -2,12 +2,13 @@ import type {
   AgentRunEvent,
   ApprovalDecision,
   ApprovalDecisionResult,
+  CompactConversationResult,
   PendingApprovalSummary,
   SendMessageInput,
   SendMessageResult,
   UiChatMessage,
 } from './types'
-import { asArray, asString, isRecord, jsonRequest, type AnyRecord, unwrapData, unwrapOkRecord } from './core'
+import { asArray, asNumber, asString, isRecord, jsonRequest, type AnyRecord, unwrapData, unwrapOkRecord } from './core'
 import { normalizeMessage } from './messages'
 
 export async function loadConversationMessages(conversationId?: string): Promise<UiChatMessage[] | undefined> {
@@ -63,6 +64,46 @@ export async function sendConversationMessage(input: SendMessageInput): Promise<
   }
 
   return undefined
+}
+
+export async function compactConversation(
+  conversationId: string,
+  input: { modelId?: string } = {},
+): Promise<CompactConversationResult | undefined> {
+  const response = await jsonRequest<unknown>(`/api/conversations/${encodeURIComponent(conversationId)}/compact`, {
+    method: 'POST',
+    body: JSON.stringify({
+      modelId: input.modelId,
+    }),
+  })
+  const data = unwrapData(response)
+
+  if (!isRecord(data)) {
+    return undefined
+  }
+
+  const compaction = isRecord(data.compaction) ? data.compaction : undefined
+
+  return {
+    ok: data.ok === undefined ? true : data.ok === true,
+    threadId: asString(data.threadId),
+    compaction: compaction
+      ? {
+          compactionId: asString(compaction.compactionId),
+          status: asString(compaction.status),
+          trigger: asString(compaction.trigger),
+          reason: asString(compaction.reason),
+          phase: asString(compaction.phase),
+          windowId: asNumber(compaction.windowId),
+          coveredMessageCount: asNumber(compaction.coveredMessageCount),
+          retainedMessageCount: asNumber(compaction.retainedMessageCount),
+          replacementMessageCount: asNumber(compaction.replacementMessageCount),
+          retainedUserMessageCount: asNumber(compaction.retainedUserMessageCount),
+          summaryChars: asNumber(compaction.summaryChars),
+          inputEstimatedChars: asNumber(compaction.inputEstimatedChars),
+        }
+      : undefined,
+  }
 }
 
 export async function stopRun(runId: string): Promise<boolean> {
@@ -192,9 +233,7 @@ export function streamRun(
           closeError(asString(payload.error) ?? asString(payload.message))
         }
       } catch {
-        if (event.data) {
-          handlers.onDelta(event.data)
-        }
+        closeError('Run event stream returned invalid JSON.')
       }
     }
 

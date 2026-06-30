@@ -161,8 +161,51 @@ export function limitedText(value, maxChars) {
         truncated: true,
     };
 }
-export function jsonToolResult(toolUseId, data, ok = true) {
-    return createTextResult(toolUseId, JSON.stringify(data, null, 2), ok);
+export function jsonToolResult(toolUseId, data, ok = true, metadata) {
+    return createTextResult(toolUseId, JSON.stringify(data, null, 2), ok, metadata);
+}
+export function createFileEditSummary(path, beforeText, afterText, details = {}) {
+    const change = countLineChanges(beforeText, afterText);
+    return {
+        path,
+        addedLines: change.addedLines,
+        removedLines: change.removedLines,
+        created: Boolean(details.created),
+        replacements: details.replacements,
+        bytes: details.bytes,
+    };
+}
+export function countTextLines(value) {
+    if (!value)
+        return 0;
+    const lines = normalizeTextLines(value);
+    return lines.length;
+}
+function countLineChanges(beforeText, afterText) {
+    const beforeLines = normalizeTextLines(beforeText);
+    const afterLines = normalizeTextLines(afterText);
+    let prefix = 0;
+    while (prefix < beforeLines.length && prefix < afterLines.length && beforeLines[prefix] === afterLines[prefix]) {
+        prefix += 1;
+    }
+    let suffix = 0;
+    while (suffix < beforeLines.length - prefix &&
+        suffix < afterLines.length - prefix &&
+        beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]) {
+        suffix += 1;
+    }
+    return {
+        removedLines: beforeLines.length - prefix - suffix,
+        addedLines: afterLines.length - prefix - suffix,
+    };
+}
+function normalizeTextLines(value) {
+    if (!value)
+        return [];
+    const lines = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    if (lines[lines.length - 1] === '')
+        lines.pop();
+    return lines;
 }
 export function errorToolResult(toolUseId, error) {
     return createStructuredErrorResult(toolUseId, error);

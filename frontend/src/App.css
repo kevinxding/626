@@ -6,7 +6,7 @@
   --terminal-border: rgba(216, 222, 232, 0.82);
   --terminal-shadow: rgba(38, 44, 55, 0.07);
   position: relative;
-  min-width: 1180px;
+  min-width: 0;
   height: 100vh;
   display: grid;
   grid-template-columns: var(--left-width, 292px) 0 minmax(0, 1fr) 0 var(--right-width, 292px);
@@ -196,4 +196,16 @@ kbd,
 .quick-actions .nav-button span,
 .more-app-item span {
   font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .app-shell > .left-sidebar,
+  .app-shell > .pane-resizer,
+  .app-shell > .right-pane {
+    display: none;
+  }
 }

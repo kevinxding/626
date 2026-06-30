@@ -1,5 +1,5 @@
 import type { UiConversation, UiPinnedItem, UiProject, WorkspaceSnapshot } from './types'
-import { asArray, asString, isRecord, jsonRequest, unwrapData, unwrapOkRecord } from './core'
+import { asArray, asNumber, asString, isRecord, jsonRequest, unwrapData, unwrapOkRecord } from './core'
 import { normalizeModels } from './providers'
 
 const normalizeConversation = (value: unknown): UiConversation | undefined => {
@@ -19,7 +19,9 @@ const normalizeConversation = (value: unknown): UiConversation | undefined => {
     return undefined
   }
 
-  return { id, name, pinned: Boolean(value.pinned) }
+  const updatedAtMs = asNumber(value.updatedAtMs) ?? asNumber(metadata?.updatedAtMs)
+
+  return { id, name, pinned: Boolean(value.pinned), updatedAtMs }
 }
 
 const normalizeProject = (value: unknown): UiProject | undefined => {
@@ -37,7 +39,7 @@ const normalizeProject = (value: unknown): UiProject | undefined => {
   const chats = asArray(value.chats ?? value.conversations)
     .map(normalizeConversation)
     .filter((chat): chat is UiConversation => Boolean(chat))
-    .map((chat) => ({ id: chat.id, name: chat.name, pinned: Boolean(chat.pinned) }))
+    .map((chat) => ({ id: chat.id, name: chat.name, pinned: Boolean(chat.pinned), updatedAtMs: chat.updatedAtMs }))
 
   return { id, name, chats }
 }

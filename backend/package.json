@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "node src/server/index.js --host 127.0.0.1 --port 3001",
     "dev:gateway": "node src/gateway/index.js",
-    "check": "node --check src/server/index.js && node --check src/gateway/index.js"
+    "check": "node --check src/server/index.js && node --check src/gateway/index.js && node scripts/compact-smoke.mjs"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.68.0",
     "node-pty": "^1.1.0",
     "ws": "^8.18.3"
   }

@@ -186,6 +186,12 @@
   background: rgba(32, 38, 48, 0.065);
 }
 
+.browser-icon-button:disabled {
+  color: #c5cad2;
+  cursor: default;
+  background: transparent;
+}
+
 .browser-url-form {
   min-width: 0;
   flex: 1;
@@ -229,6 +235,39 @@
   display: block;
   border: 0;
   background: #ffffff;
+}
+
+.browser-empty-state {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: #8d9299;
+  text-align: center;
+}
+
+.browser-empty-state svg {
+  margin-bottom: 2px;
+  color: #92979e;
+}
+
+.browser-empty-state strong {
+  color: #424852;
+  font-size: 15px;
+  font-weight: 690;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+
+.browser-empty-state span {
+  color: #9aa0a8;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.2;
+  letter-spacing: 0;
 }
 
 .browser-note {

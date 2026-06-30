@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 
 import { QueryEngine } from "../QueryEngine.js";
 import { LocalAutomationQueue } from "../services/automationQueue/index.js";
+import { compactThreadHistory } from "../services/compact/index.js";
 import { loadProjectConfig, resolveDefaultModel } from "../services/config/index.js";
+import { LocalGatewayChannelStore, publicChannel } from "../services/gatewayChannels/index.js";
 import { LocalGatewayStore, effectiveGatewayRunning } from "../services/gateway/index.js";
 import { createGuiBackendFromMcpConnections } from "../services/gui/index.js";
 import { generateText } from "../services/llm/client.js";
@@ -17,6 +19,7 @@ import {
 } from "../services/provider-intelligence/index.js";
 import { closeMcpConnections } from "../services/mcp/index.js";
 import { LocalThreadStore, PANDO_MEDIA_SCHEME } from "../services/threadStore/index.js";
+import { createTokenBudgetPlan } from "../services/tokenBudget/index.js";
 import { createRuntimeToolRegistry } from "../tools.js";
 import { handleProviderRoutes } from "./providerRoutes.js";
 import { installTerminalSocket } from "./terminalSocket.js";
@@ -46,6 +49,12 @@ function readArgs(argv) {
     result.set(argv[index], argv[index + 1]);
   }
   return result;
+}
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
 }
 
 async function readFileIfExists(filePath) {
@@ -1466,8 +1475,22 @@ function heartbeatStatusPayload(status) {
     processedSchedules: status.processedSchedules,
     processedTriggers: status.processedTriggers,
     processedMessages: status.processedMessages,
+    platforms: status.platforms,
     lastError: status.lastError,
   };
+}
+
+async function listGatewayChannels() {
+  const channelStore = new LocalGatewayChannelStore(workspaceRoot);
+  const gatewayStatus = await new LocalGatewayStore(workspaceRoot).readStatus();
+  return channelStore.publicChannels(gatewayStatus.platforms ?? {});
+}
+
+async function saveGatewayChannel(input) {
+  const channelStore = new LocalGatewayChannelStore(workspaceRoot);
+  const gatewayStatus = await new LocalGatewayStore(workspaceRoot).readStatus();
+  const saved = await channelStore.saveChannel(input);
+  return publicChannel(saved, gatewayStatus.platforms?.[saved.id]);
 }
 
 async function queueScheduleWork(queue, schedule) {
@@ -1701,9 +1724,7 @@ function messagePartsContainImage(parts) {
 function modelSupportsVision(config) {
   const model = resolveDefaultModel(config);
   const capabilities = model.provider.capabilities ?? {};
-  if (capabilities.vision === true || capabilities.images === true || capabilities.multimodal === true) return true;
-  const capabilityText = JSON.stringify(capabilities);
-  return /vision|image|multimodal/i.test(capabilityText);
+  return capabilities.vision === true || capabilities.images === true || capabilities.multimodal === true;
 }
 
 async function startChatRun(input) {
@@ -1818,6 +1839,83 @@ async function startChatRun(input) {
   return { ok: true, threadId, runId: startedRunId };
 }
 
+async function compactConversation(input) {
+  const threadId = parseThreadId(input.conversationId ?? input.threadId);
+  if (!threadId) {
+    throw httpError(400, "A valid thread id is required for context compaction.");
+  }
+
+  const activeRun = [...activeRuns.values()].find((run) => run.threadId === threadId);
+  if (activeRun) {
+    throw httpError(409, "This thread is currently running. Stop or wait for the run before compacting context.");
+  }
+
+  const sessionId = `web_compact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const store = new LocalThreadStore(workspaceRoot);
+  await store.readMetadata(threadId);
+
+  const config = await loadConfig(input.modelId, input);
+  const model = resolveDefaultModel(config);
+  const tokenBudgetPlan = createTokenBudgetPlan({
+    messages: [],
+    model,
+    config,
+    reserveOutputTokens: 16_384,
+  });
+  const contextOptions = {
+    maxContextChars: tokenBudgetPlan.maxInputTokens * tokenBudgetPlan.charsPerToken,
+  };
+  const emitEvent = async (event) => {
+    await store.appendEvent(threadId, event);
+    broadcast(threadId, event);
+  };
+
+  try {
+    const compaction = await compactThreadHistory({
+      store,
+      threadId,
+      sessionId,
+      config,
+      fetch: globalThis.fetch,
+      context: contextOptions,
+      trigger: "manual",
+      reason: "user_requested",
+      phase: "standalone_turn",
+      emitEvent,
+    });
+
+    return {
+      ok: true,
+      threadId,
+      compaction: compactConversationPayload(compaction),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/enough compactable history/i.test(message)) {
+      throw httpError(409, message);
+    }
+    throw error;
+  }
+}
+
+function compactConversationPayload(compaction) {
+  return {
+    compactionId: compaction.compactionId,
+    status: compaction.status,
+    trigger: compaction.trigger,
+    reason: compaction.reason,
+    phase: compaction.phase,
+    windowId: compaction.windowId,
+    coveredMessageCount: compaction.coveredMessageCount,
+    retainedMessageCount: compaction.retainedMessageCount,
+    replacementMessageCount: compaction.replacementMessageCount,
+    retainedUserMessageCount: compaction.retainedUserMessageCount,
+    summaryChars: compaction.summaryChars,
+    inputEstimatedChars: compaction.inputEstimatedChars,
+    outputModel: compaction.outputModel,
+  };
+}
+
 function stopRun(runId) {
   const record = activeRuns.get(runId);
   if (!record) return false;
@@ -1901,6 +1999,18 @@ async function handleRequest(req, res) {
     const status = await new LocalGatewayStore(workspaceRoot).readStatus();
     sendJson(res, 200, heartbeatStatusPayload(status));
     return;
+  }
+
+  if (pathname === "/api/gateway/channels") {
+    if (req.method === "GET") {
+      sendJson(res, 200, { channels: await listGatewayChannels() });
+      return;
+    }
+    if (req.method === "POST") {
+      const body = await readJson(req);
+      sendJson(res, 200, { channel: await saveGatewayChannel(body) });
+      return;
+    }
   }
 
   if (pathname === "/api/heartbeat/status") {
@@ -2117,6 +2227,14 @@ async function handleRequest(req, res) {
     return;
   }
 
+  const conversationCompactMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/compact$/);
+  if (conversationCompactMatch && req.method === "POST") {
+    const body = await readJson(req);
+    const conversationId = decodeURIComponent(conversationCompactMatch[1]);
+    sendJson(res, 200, await compactConversation({ ...body, conversationId }));
+    return;
+  }
+
   const conversationMessagesMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
   if (conversationMessagesMatch) {
     const conversationId = decodeURIComponent(conversationMessagesMatch[1]);
@@ -2187,7 +2305,8 @@ async function handleRequest(req, res) {
 const server = http.createServer((req, res) => {
   handleRequest(req, res).catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
-    sendJson(res, 500, { error: message, detail: message });
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    sendJson(res, status, { error: message, detail: message });
   });
 });
 

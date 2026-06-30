@@ -53,6 +53,47 @@ const chats: SidebarChatItem[] = []
 
 const getPinnedId = (kind: PinnedKind, sourceName: string) => `${kind}:${sourceName}`
 
+const minuteMs = 60 * 1000
+const hourMs = 60 * minuteMs
+const dayMs = 24 * hourMs
+const weekMs = 7 * dayMs
+const monthMs = 30 * dayMs
+const yearMs = 365 * dayMs
+
+const formatRelativeAge = (updatedAtMs: number | undefined, nowMs: number) => {
+  if (typeof updatedAtMs !== 'number' || !Number.isFinite(updatedAtMs) || updatedAtMs <= 0) {
+    return undefined
+  }
+
+  const ageMs = Math.max(0, nowMs - updatedAtMs)
+
+  if (ageMs < minuteMs) {
+    return '刚刚'
+  }
+
+  if (ageMs < hourMs) {
+    return `${Math.floor(ageMs / minuteMs)} 分`
+  }
+
+  if (ageMs < dayMs) {
+    return `${Math.floor(ageMs / hourMs)} 小时`
+  }
+
+  if (ageMs < weekMs) {
+    return `${Math.floor(ageMs / dayMs)} 天`
+  }
+
+  if (ageMs < monthMs) {
+    return `${Math.floor(ageMs / weekMs)} 周`
+  }
+
+  if (ageMs < yearMs) {
+    return `${Math.floor(ageMs / monthMs)} 个月`
+  }
+
+  return `${Math.floor(ageMs / yearMs)} 年`
+}
+
 
 const createPinnedItem = (kind: PinnedKind, sourceName: string, sourceId?: string): PinnedItem => ({
   id: getPinnedId(kind, sourceId ?? sourceName),
@@ -146,6 +187,8 @@ function NestedChatRow({
   pinned = false,
   created = false,
   active = false,
+  updatedAtMs,
+  nowMs,
   onOpenChat,
   onTogglePin,
 }: {
@@ -153,9 +196,13 @@ function NestedChatRow({
   pinned?: boolean
   created?: boolean
   active?: boolean
+  updatedAtMs?: number
+  nowMs: number
   onOpenChat: () => void
   onTogglePin: () => void
 }) {
+  const timeLabel = formatRelativeAge(updatedAtMs, nowMs)
+
   return (
     <div
       className={`nested-chat ${pinned ? 'pinned-chat' : ''} ${created ? 'created-chat' : ''} ${
@@ -171,6 +218,7 @@ function NestedChatRow({
       >
         <span>{chat}</span>
       </button>
+      {timeLabel ? <span className="nested-chat-time">{timeLabel}</span> : null}
       <div className="nested-chat-actions">
         <button
           className={`icon-ghost nested-pin-button ${pinned ? 'active' : ''}`}
@@ -194,6 +242,8 @@ function SidebarChatRow({
   chat,
   pinned,
   active,
+  updatedAtMs,
+  nowMs,
   onOpenChat,
   onTogglePin,
   onCreateChat,
@@ -201,10 +251,14 @@ function SidebarChatRow({
   chat: string
   pinned: boolean
   active: boolean
+  updatedAtMs?: number
+  nowMs: number
   onOpenChat: () => void
   onTogglePin: () => void
   onCreateChat: () => void
 }) {
+  const timeLabel = formatRelativeAge(updatedAtMs, nowMs)
+
   return (
     <div className={`sidebar-chat-row ${pinned ? 'pinned-chat' : ''} ${active ? 'active-chat' : ''}`}>
       <button
@@ -216,6 +270,7 @@ function SidebarChatRow({
       >
         <span>{chat}</span>
       </button>
+      {timeLabel ? <span className="sidebar-chat-time">{timeLabel}</span> : null}
       <div className="sidebar-chat-actions">
         <button
           className={`icon-ghost sidebar-pin-button ${pinned ? 'active' : ''}`}
@@ -248,6 +303,7 @@ function ProjectBlock({
   project,
   isPinned,
   activeChatId,
+  nowMs,
   onOpenChat,
   onCreateChat,
   onTogglePin,
@@ -256,6 +312,7 @@ function ProjectBlock({
   project: Project
   isPinned: boolean
   activeChatId: string
+  nowMs: number
   onOpenChat: (chat: ActiveChat) => void
   onCreateChat: (projectName: string) => void
   onTogglePin: () => void
@@ -321,6 +378,8 @@ function ProjectBlock({
                 pinned={chat.pinned}
                 created={chat.created}
                 active={activeChatId === getProjectChatId(project.name, chat.id ?? chat.name)}
+                updatedAtMs={chat.updatedAtMs}
+                nowMs={nowMs}
                 onOpenChat={() => onOpenChat(createProjectActiveChat(project.name, chat.name, chat.id, project.id))}
                 onTogglePin={() => onToggleChatPin(project.name, chat.name)}
                 key={`${project.id ?? project.name}:${chat.id ?? chat.name}:${chatIndex}`}
@@ -395,6 +454,7 @@ function LeftSidebar({
   onOpenChat,
   onOpenHeartbeat,
   onOpenSettings,
+  onOpenDeviceSync,
   onCloseSettings,
   onOpenPlugins,
   onSettingChange,
@@ -407,6 +467,7 @@ function LeftSidebar({
   onOpenChat: (chat: ActiveChat) => void
   onOpenHeartbeat: () => void
   onOpenSettings: () => void
+  onOpenDeviceSync: () => void
   onCloseSettings: () => void
   onOpenPlugins: () => void
   onSettingChange: (setting: string) => void
@@ -417,6 +478,13 @@ function LeftSidebar({
   const [pinnedItemsState, setPinnedItemsState] = useState<PinnedItem[]>(initialPinnedItems)
   const [projectItems, setProjectItems] = useState<Project[]>(projects)
   const [chatItems, setChatItems] = useState(chats)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNowMs(Date.now()), minuteMs)
+
+    return () => window.clearInterval(intervalId)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -437,13 +505,14 @@ function LeftSidebar({
                   id: chat.id,
                   name: chat.name,
                   pinned: Boolean(chat.pinned),
+                  updatedAtMs: chat.updatedAtMs,
                 })),
               })),
             )
           }
 
           if (snapshot.chats) {
-            setChatItems(snapshot.chats.map((chat) => ({ id: chat.id, name: chat.name })))
+            setChatItems(snapshot.chats.map((chat) => ({ id: chat.id, name: chat.name, updatedAtMs: chat.updatedAtMs })))
           }
 
           if (snapshot.pinnedItems) {
@@ -521,7 +590,7 @@ function LeftSidebar({
     const backendChat = await createConversation({ title: nextChatName, scope: { type: 'global' } })
     const chatName = backendChat?.name ?? nextChatName
 
-    setChatItems((currentChats) => [{ id: backendChat?.id, name: chatName }, ...currentChats])
+    setChatItems((currentChats) => [{ id: backendChat?.id, name: chatName, updatedAtMs: backendChat?.updatedAtMs }, ...currentChats])
     onOpenChat(createSidebarActiveChat(chatName, backendChat?.id))
     window.dispatchEvent(new Event('pando:workspace-updated'))
   }
@@ -541,7 +610,7 @@ function LeftSidebar({
       scope: { type: 'project', projectId: targetProject.id, projectName },
     })
     const chatName = backendChat?.name ?? nextChatName
-    const nextChat = { id: backendChat?.id, name: chatName, pinned: false, created: true }
+    const nextChat = { id: backendChat?.id, name: chatName, pinned: false, created: true, updatedAtMs: backendChat?.updatedAtMs }
 
     setProjectItems((currentProjects) =>
       currentProjects.map((project) =>
@@ -596,6 +665,13 @@ function LeftSidebar({
       ...currentSections,
       [section]: !currentSections[section],
     }))
+  }
+
+  const findChatUpdatedAt = (sourceName: string, sourceId?: string) => {
+    const allChats = [...chatItems, ...projectItems.flatMap((project) => project.chats)]
+    const targetChat = allChats.find((chat) => (sourceId ? chat.id === sourceId : false) || chat.name === sourceName)
+
+    return targetChat?.updatedAtMs
   }
 
   if (activeView === 'settings') {
@@ -712,6 +788,7 @@ function LeftSidebar({
                         project={pinnedProject}
                         isPinned
                         activeChatId={activeChatId}
+                        nowMs={nowMs}
                         onOpenChat={onOpenChat}
                         onCreateChat={createProjectChat}
                         onTogglePin={() => toggleGlobalPin('project', pinnedProject.name, pinnedProject.id)}
@@ -726,6 +803,8 @@ function LeftSidebar({
                       chat={item.sourceName}
                       pinned
                       active={activeChatId === getSidebarChatId(item.sourceId ?? item.sourceName)}
+                      updatedAtMs={findChatUpdatedAt(item.sourceName, item.sourceId)}
+                      nowMs={nowMs}
                       onOpenChat={() => onOpenChat(createSidebarActiveChat(item.sourceName, item.sourceId))}
                       onTogglePin={() => toggleGlobalPin('chat', item.sourceName, item.sourceId)}
                       onCreateChat={createSidebarChat}
@@ -761,6 +840,7 @@ function LeftSidebar({
                       project={project}
                       isPinned={isGlobalPinned('project', project.name, project.id)}
                       activeChatId={activeChatId}
+                      nowMs={nowMs}
                       onOpenChat={onOpenChat}
                       onCreateChat={createProjectChat}
                       onTogglePin={() => toggleGlobalPin('project', project.name, project.id)}
@@ -797,6 +877,8 @@ function LeftSidebar({
                       chat={chat.name}
                       pinned={isGlobalPinned('chat', chat.name, chat.id)}
                       active={activeChatId === getSidebarChatId(chat.id ?? chat.name)}
+                      updatedAtMs={chat.updatedAtMs}
+                      nowMs={nowMs}
                       onOpenChat={() => onOpenChat(createSidebarActiveChat(chat.name, chat.id))}
                       onTogglePin={() => toggleGlobalPin('chat', chat.name, chat.id)}
                       onCreateChat={createSidebarChat}
@@ -812,7 +894,7 @@ function LeftSidebar({
           <button className="footer-split" type="button" aria-label="Settings" onClick={onOpenSettings}>
             <Settings size={16} />
           </button>
-          <button className="footer-split sync-button" type="button" aria-label="Device sync">
+          <button className="footer-split sync-button" type="button" aria-label="Device sync" onClick={onOpenDeviceSync}>
             <Smartphone size={15} />
             <ChevronsLeftRight size={15} />
             <Laptop size={15} />

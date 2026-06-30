@@ -1,4 +1,4 @@
-import type { ChangeEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { ChangeEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -71,7 +71,7 @@ const attachActions: AttachActionItem[] = [
   { label: 'Select plugin', icon: PackagePlus },
 ]
 
-type SlashCommandItem = NavItem & { id?: 'goal'; description: string }
+type SlashCommandItem = NavItem & { id?: 'goal' | 'compact'; description: string }
 
 const slashCommandActions: SlashCommandItem[] = [
   { id: 'goal', label: 'Goal', description: 'Create and attach a local goal', icon: Target },
@@ -80,7 +80,7 @@ const slashCommandActions: SlashCommandItem[] = [
   { label: 'Code review', description: 'Review pending changes or compare against a branch', icon: ShieldCheck },
   { label: 'Side chat', description: 'Start a side conversation', icon: MessagesSquare },
   { label: 'Init', description: 'Create an AGENTS.md instruction file', icon: FilePlus2 },
-  { label: 'Compact', description: 'Compact this conversation context', icon: Circle },
+  { id: 'compact', label: 'Compact', description: 'Compact this conversation context', icon: Circle },
   { label: 'Feedback', description: 'Send feedback about this chat', icon: ThumbsUp },
   { label: 'Pet', description: 'Wake or hide the desktop pet', icon: Bot },
   { label: 'Fast mode', description: 'Return to standard speed', icon: Activity },
@@ -179,6 +179,7 @@ const writeStoredSelectedModel = (model: string | undefined) => {
 const firstModelFromGroups = (groups: ModelGroup[]) => groups.find((group) => group.models.length > 0)?.models[0]
 const modelExistsInGroups = (groups: ModelGroup[], model: string) =>
   model !== defaultModelLabel && groups.some((group) => group.models.includes(model))
+const describeComposerError = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const modelMetadataForModel = (groups: ModelGroup[], model: string) => {
   if (!model || model === defaultModelLabel) return undefined
   for (const group of groups) {
@@ -203,6 +204,20 @@ function SlashCommandMenu({
   onSelectCommand: (item: SlashCommandItem) => void
 }) {
   const showSkills = state.skills.length > 0
+  const pointerSelectedRef = useRef(false)
+  const selectFromPointer = (event: ReactMouseEvent<HTMLButtonElement>, item: SlashCommandItem) => {
+    event.preventDefault()
+    pointerSelectedRef.current = true
+    onSelectCommand(item)
+  }
+  const selectFromClick = (item: SlashCommandItem) => {
+    if (pointerSelectedRef.current) {
+      pointerSelectedRef.current = false
+      return
+    }
+
+    onSelectCommand(item)
+  }
 
   return (
     <motion.div
@@ -218,7 +233,13 @@ function SlashCommandMenu({
           const Icon = item.icon
 
           return (
-            <button className="slash-command-row" type="button" key={item.label} onClick={() => onSelectCommand(item)}>
+            <button
+              className="slash-command-row"
+              type="button"
+              key={item.label}
+              onMouseDown={(event) => selectFromPointer(event, item)}
+              onClick={() => selectFromClick(item)}
+            >
               <span className="slash-command-icon">
                 <Icon size={15} />
               </span>
@@ -1186,6 +1207,7 @@ function GoalAttachmentCard({
 
 export function Composer({
   onSend,
+  onCompact,
   goal,
   onCreateGoal,
   onToggleGoalPaused,
@@ -1197,8 +1219,10 @@ export function Composer({
   onStop,
   pendingApprovals = [],
   onApprovalDecision,
+  systemStatus,
 }: {
   onSend: (payload: ComposerSendPayload) => void
+  onCompact: (input: { modelId?: string }) => Promise<void>
   goal: AttachedGoal | null
   onCreateGoal: (objective: string) => Promise<boolean>
   onToggleGoalPaused: () => Promise<void>
@@ -1210,6 +1234,7 @@ export function Composer({
   onStop?: () => void
   pendingApprovals?: PendingApprovalItem[]
   onApprovalDecision?: (approvalId: string, decision: ApprovalDecision) => void
+  systemStatus?: string
 }) {
   const [attachOpen, setAttachOpen] = useState(false)
   const [approvalOpen, setApprovalOpen] = useState(false)
@@ -1226,11 +1251,15 @@ export function Composer({
   const [goalCaptureActive, setGoalCaptureActive] = useState(false)
   const [goalBusy, setGoalBusy] = useState(false)
   const [goalError, setGoalError] = useState<string | undefined>()
+  const [modelSyncIssue, setModelSyncIssue] = useState<string | undefined>()
+  const composerZoneRef = useRef<HTMLDivElement | null>(null)
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
   const slashMenuState = goalCaptureActive ? null : getSlashMenuState(message)
   const goalVisible = goalCaptureActive || Boolean(goal)
+  const statusMessages = [systemStatus, modelSyncIssue].filter((message): message is string => Boolean(message))
+  const statusVisible = statusMessages.length > 0
   const approvalVisible = pendingApprovals.length > 0 && Boolean(onApprovalDecision)
   const canSend = goalCaptureActive ? message.trim().length > 0 : message.trim().length > 0 || selectedAttachments.length > 0
   const selectedModelContextWindow = contextWindowForModel(availableModelGroups, selectedModel)
@@ -1279,7 +1308,14 @@ export function Composer({
   }
 
   const refreshAvailableModelGroups = () => {
-    void loadModelGroups().then(applyAvailableModelGroups)
+    void loadModelGroups()
+      .then((groups) => {
+        setModelSyncIssue(undefined)
+        applyAvailableModelGroups(groups)
+      })
+      .catch((error) => {
+        setModelSyncIssue(`Model list is disconnected. ${describeComposerError(error)}`)
+      })
   }
 
   const resizeComposerInput = () => {
@@ -1305,11 +1341,16 @@ export function Composer({
   useEffect(() => {
     let active = true
 
-    void loadModelGroups().then((groups) => {
-      if (active) {
+    void loadModelGroups()
+      .then((groups) => {
+        if (!active) return
+        setModelSyncIssue(undefined)
         applyAvailableModelGroups(groups)
-      }
-    })
+      })
+      .catch((error) => {
+        if (!active) return
+        setModelSyncIssue(`Model list is disconnected. ${describeComposerError(error)}`)
+      })
 
     return () => {
       active = false
@@ -1319,6 +1360,36 @@ export function Composer({
   useLayoutEffect(() => {
     resizeComposerInput()
   }, [message, selectedAttachments.length, goalCaptureActive])
+
+  useLayoutEffect(() => {
+    const zone = composerZoneRef.current
+    const canvas = zone?.closest<HTMLElement>('.chat-canvas')
+    if (!zone || !canvas) return
+
+    const updateReservedBottom = () => {
+      const zoneHeight = Math.ceil(zone.getBoundingClientRect().height)
+      canvas.style.setProperty('--composer-reserved-bottom', `${zoneHeight + 42}px`)
+    }
+
+    updateReservedBottom()
+    window.addEventListener('resize', updateReservedBottom)
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        window.removeEventListener('resize', updateReservedBottom)
+        canvas.style.removeProperty('--composer-reserved-bottom')
+      }
+    }
+
+    const observer = new ResizeObserver(updateReservedBottom)
+    observer.observe(zone)
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', updateReservedBottom)
+      canvas.style.removeProperty('--composer-reserved-bottom')
+    }
+  }, [])
 
   const focusComposerInput = () => {
     window.requestAnimationFrame(() => composerInputRef.current?.focus())
@@ -1356,6 +1427,11 @@ export function Composer({
     return command === 'goal'
   }
 
+  const isCompactSlashCommand = (value: string) => {
+    const command = value.trim().replace(/^\/+/, '').toLocaleLowerCase()
+    return command === 'compact'
+  }
+
   const updateMessage = (nextMessage: string) => {
     setMessage(nextMessage)
 
@@ -1368,9 +1444,30 @@ export function Composer({
     }
   }
 
+  const runCompactCommand = async () => {
+    setMessage('')
+    setSelectedAttachments([])
+    setAttachOpen(false)
+    setModelOpen(false)
+    setApprovalOpen(false)
+    setProviderDialogOpen(false)
+    setModelManagerOpen(false)
+
+    await onCompact({
+      modelId: selectedModel === defaultModelLabel ? undefined : selectedModel,
+    })
+
+    focusComposerInput()
+  }
+
   const selectSlashCommand = (item: SlashCommandItem) => {
     if (item.id === 'goal') {
       startGoalCapture('')
+      return
+    }
+
+    if (item.id === 'compact') {
+      void runCompactCommand()
     }
   }
 
@@ -1471,6 +1568,11 @@ export function Composer({
       return
     }
 
+    if (isCompactSlashCommand(trimmedMessage)) {
+      await runCompactCommand()
+      return
+    }
+
     const outboundAttachments = selectedAttachments
     const parts = messagePartsFromPayload(trimmedMessage, outboundAttachments)
 
@@ -1487,7 +1589,10 @@ export function Composer({
   }
 
   return (
-    <div className={`composer-zone ${goalVisible ? 'has-goal' : ''} ${approvalVisible ? 'has-approvals' : ''}`}>
+    <div
+      ref={composerZoneRef}
+      className={`composer-zone ${goalVisible ? 'has-goal' : ''} ${statusVisible ? 'has-status' : ''} ${approvalVisible ? 'has-approvals' : ''}`}
+    >
       <ProviderConnectDialog
         open={providerDialogOpen}
         onClose={() => setProviderDialogOpen(false)}
@@ -1530,6 +1635,28 @@ export function Composer({
             busy={goalBusy}
             error={goalError}
           />
+        ) : null}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {statusVisible ? (
+          <motion.div
+            className="composer-status-card"
+            role="status"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+          >
+            <AlertTriangle size={14} />
+            <span className="composer-status-copy">
+              {statusMessages.map((message) => (
+                <span className="composer-status-line" key={message}>
+                  {message}
+                </span>
+              ))}
+            </span>
+          </motion.div>
         ) : null}
       </AnimatePresence>
 
@@ -1577,7 +1704,7 @@ export function Composer({
               event.preventDefault()
               const firstCommand = slashMenuState?.commands[0]
 
-              if (firstCommand?.id === 'goal') {
+              if (firstCommand) {
                 selectSlashCommand(firstCommand)
                 return
               }

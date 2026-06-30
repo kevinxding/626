@@ -83,11 +83,16 @@ export const describeContextUsage = (usage: ContextUsage | undefined) => {
   const used = formatTokenAmount(usage.usedTokens)
 
   if (usage.percentUsed !== undefined && usage.remainingPercent !== undefined && usage.totalTokens !== undefined) {
-    return `${prefix}: ${formatContextPercent(usage.percentUsed)}% used, ${formatContextPercent(usage.remainingPercent)}% remaining, ${used} / ${formatTokenAmount(usage.totalTokens)} context`
+    return [
+      `${prefix}:`,
+      `${formatContextPercent(usage.percentUsed)}% used`,
+      `${formatContextPercent(usage.remainingPercent)}% remaining`,
+      `${used} / ${formatTokenAmount(usage.totalTokens)} context`,
+    ].join('\n')
   }
 
   if (usage.usedTokens !== undefined) {
-    return `${prefix}: ${used} context used, model window unknown`
+    return [`${prefix}:`, `${used} context used`, 'model window unknown'].join('\n')
   }
 
   return 'Context usage is waiting for backend events'

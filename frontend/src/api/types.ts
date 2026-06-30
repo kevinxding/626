@@ -2,6 +2,7 @@ export type UiProjectChat = {
   id?: string
   name: string
   pinned?: boolean
+  updatedAtMs?: number
 }
 
 export type UiProject = {
@@ -14,6 +15,7 @@ export type UiConversation = {
   id?: string
   name: string
   pinned?: boolean
+  updatedAtMs?: number
 }
 
 export type UiPinnedItem = {
@@ -113,6 +115,36 @@ export type ProviderConnectionInput = {
   save?: boolean
 }
 
+export type UiGatewayChannel = {
+  id: string
+  kind: 'feishu' | 'lark'
+  enabled: boolean
+  domain?: string
+  appId?: string
+  appSecretSet?: boolean
+  allowedUsers?: string[]
+  allowAllUsers?: boolean
+  allowGroupMessages?: boolean
+  groupSessionsPerUser?: boolean
+  status?: string
+  statusUpdatedAtMs?: number
+  error?: string
+  updatedAtMs?: number
+}
+
+export type GatewayChannelInput = {
+  id: string
+  kind: 'feishu' | 'lark'
+  enabled?: boolean
+  domain?: string
+  appId?: string
+  appSecret?: string
+  allowedUsers?: string[] | string
+  allowAllUsers?: boolean
+  allowGroupMessages?: boolean
+  groupSessionsPerUser?: boolean
+}
+
 export type UiMcpServerCheck = {
   ok?: boolean
   kind?: string
@@ -195,6 +227,25 @@ export type SendMessageResult = {
   userMessage?: UiChatMessage
   assistantMessage?: UiChatMessage
   finalText?: string
+}
+
+export type CompactConversationResult = {
+  ok: boolean
+  threadId?: string
+  compaction?: {
+    compactionId?: string
+    status?: string
+    trigger?: string
+    reason?: string
+    phase?: string
+    windowId?: number
+    coveredMessageCount?: number
+    retainedMessageCount?: number
+    replacementMessageCount?: number
+    retainedUserMessageCount?: number
+    summaryChars?: number
+    inputEstimatedChars?: number
+  }
 }
 
 export type AgentRunEvent = Record<string, unknown>

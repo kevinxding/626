@@ -14,6 +14,7 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Smartphone,
   TerminalSquare,
 } from 'lucide-react'
 
@@ -34,6 +35,7 @@ export const settingsGroups = [
     title: 'Integrations',
     items: [
       { id: 'mcp', label: 'MCP servers', icon: PackagePlus },
+      { id: 'device-sync', label: '手机到电脑', icon: Smartphone },
       { id: 'browser', label: 'Browser', icon: PanelRight },
       { id: 'computer', label: 'Computer control', icon: MousePointer2 },
     ],

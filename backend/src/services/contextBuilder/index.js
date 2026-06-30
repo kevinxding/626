@@ -1,6 +1,12 @@
 const DEFAULT_MAX_CONTEXT_CHARS = 60_000;
 const DEFAULT_MIN_RECENT_MESSAGES = 12;
 const DEFAULT_CHECKPOINT_SUMMARY_CHARS = 2_000;
+export const SUMMARY_PREFIX = [
+    'Another language model started to solve this problem and produced a summary of its thinking process.',
+    'You also have access to the state of the tools that were used by that language model.',
+    'Use this to build on the work that has already been done and avoid duplicating work.',
+    'Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:',
+].join(' ');
 export function buildThreadContext(input) {
     const options = normalizeOptions(input.options);
     const compaction = latestSuccessfulCompaction(input.compactions ?? []);
@@ -10,8 +16,8 @@ export function buildThreadContext(input) {
     const sanitized = sanitizeRectangles(buildContextRectangles(messagesAfterCompaction));
     const safeRectangles = sanitized.rectangles;
     const allSafeMessages = safeRectangles.flatMap(rectangle => rectangle.messages);
-    const compactionSummaryMessage = compaction ? createCompactionSummaryMessage(compaction) : undefined;
-    const fixedSummaryChars = compactionSummaryMessage ? estimateMessages([compactionSummaryMessage]) : 0;
+    const replacementMessages = compaction ? compactionReplacementMessages(compaction) : [];
+    const fixedSummaryChars = replacementMessages.length ? estimateMessages(replacementMessages) : 0;
     const allSafeChars = estimateMessages(allSafeMessages) + fixedSummaryChars;
     const selectedRectangles = allSafeChars <= options.maxContextChars
         ? safeRectangles
@@ -33,12 +39,12 @@ export function buildThreadContext(input) {
         })
         : undefined;
     const initialMessages = [
-        ...(compactionSummaryMessage ? [compactionSummaryMessage] : []),
+        ...replacementMessages,
         ...(contextNote ? [contextNote] : []),
         ...retainedSourceMessages,
     ];
-    if (compactionSummaryMessage) {
-        contextNotes.push('Latest compaction summary was included.');
+    if (replacementMessages.length > 0) {
+        contextNotes.push('Latest compaction replacement history was included.');
     }
     if (contextNote) {
         contextNotes.push('Earlier conversation history was omitted from this model request.');
@@ -63,10 +69,11 @@ export function buildThreadContext(input) {
             insertedContextNote: Boolean(contextNote),
             orphanedToolResultCount: sanitized.orphanedToolResultCount,
             droppedUnpairedToolCallGroupCount: sanitized.droppedUnpairedToolCallGroupCount,
-            compactionSummaryIncluded: Boolean(compactionSummaryMessage),
+            compactionSummaryIncluded: replacementMessages.length > 0,
             compactionId: compaction?.compactionId,
             compactionWindowId: compaction?.windowId,
             compactedMessageCount: compaction?.coveredMessageCount ?? 0,
+            replacementMessageCount: replacementMessages.length,
         },
     };
 }
@@ -215,16 +222,43 @@ function createContextNote(input) {
         content: lines.join('\n'),
     };
 }
-function createCompactionSummaryMessage(compaction) {
+export function createCompactionSummaryMessage(compaction) {
     return {
         role: 'user',
         content: [
             '[compaction summary]',
             `compactionId: ${compaction.compactionId}`,
             `windowId: ${compaction.windowId}`,
+            SUMMARY_PREFIX,
             compaction.summary,
             '[/compaction summary]',
         ].join('\n'),
+    };
+}
+export function compactionReplacementMessages(compaction) {
+    if (Array.isArray(compaction.replacementMessages) && compaction.replacementMessages.length > 0) {
+        const replacementMessages = compaction.replacementMessages
+            .map(normalizeReplacementMessage)
+            .filter(Boolean);
+        if (replacementMessages.length > 0)
+            return replacementMessages;
+    }
+    return [createCompactionSummaryMessage(compaction)];
+}
+function normalizeReplacementMessage(message) {
+    if (!message || typeof message !== 'object')
+        return undefined;
+    const role = message.role === 'assistant' || message.role === 'tool' || message.role === 'system' || message.role === 'developer'
+        ? message.role
+        : 'user';
+    const content = typeof message.content === 'string' ? message.content : '';
+    if (!content)
+        return undefined;
+    return {
+        role,
+        content,
+        ...(typeof message.toolCallId === 'string' ? { toolCallId: message.toolCallId } : {}),
+        ...(Array.isArray(message.toolCalls) ? { toolCalls: message.toolCalls } : {}),
     };
 }
 function latestCheckpoint(checkpoints) {

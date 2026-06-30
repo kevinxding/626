@@ -1,4 +1,4 @@
-import { assertCanWrite, errorToolResult, jsonToolResult, optionalBoolean, readWorkspaceText, requiredString, requiredText, resolveWorkspacePath, writeWorkspaceText, } from '../shared/index.js';
+import { assertCanWrite, createFileEditSummary, errorToolResult, jsonToolResult, optionalBoolean, readWorkspaceText, requiredString, requiredText, resolveWorkspacePath, writeWorkspaceText, } from '../shared/index.js';
 export const ApplyPatchTool = {
     name: 'apply_patch',
     description: 'Apply an exact text replacement to one UTF-8 workspace file. oldText must match unless createIfMissing is true.',
@@ -27,21 +27,29 @@ export const ApplyPatchTool = {
             const replaceAll = optionalBoolean(toolUse.input, 'replaceAll', false);
             const createIfMissing = optionalBoolean(toolUse.input, 'createIfMissing', false);
             let original = '';
+            let fileMissing = false;
             try {
                 original = (await readWorkspaceText(path, 5_000_000)).text;
             }
             catch (error) {
-                if (!createIfMissing)
+                if (!createIfMissing || error?.code !== 'ENOENT')
                     throw error;
+                fileMissing = true;
             }
             if (createIfMissing && original === '' && oldText === '') {
                 const written = await writeWorkspaceText(path, newText, true);
+                const fileEdit = createFileEditSummary(path.relativePath, '', newText, {
+                    created: fileMissing,
+                    replacements: 1,
+                    bytes: written.bytes,
+                });
                 return jsonToolResult(toolUse.id, {
                     path: path.relativePath,
                     replacements: 1,
                     bytes: written.bytes,
-                    created: true,
-                });
+                    created: fileMissing,
+                    fileEdit,
+                }, true, { fileEdits: [fileEdit] });
             }
             if (!oldText)
                 throw new Error('oldText must not be empty unless createIfMissing is true');
@@ -53,12 +61,21 @@ export const ApplyPatchTool = {
             }
             const updated = replaceAll ? original.split(oldText).join(newText) : original.replace(oldText, newText);
             const written = await writeWorkspaceText(path, updated, true);
+            const replacements = replaceAll ? matches : 1;
+            const fileEdit = createFileEditSummary(path.relativePath, oldText, newText, {
+                created: false,
+                replacements,
+                bytes: written.bytes,
+            });
+            fileEdit.addedLines *= replacements;
+            fileEdit.removedLines *= replacements;
             return jsonToolResult(toolUse.id, {
                 path: path.relativePath,
-                replacements: replaceAll ? matches : 1,
+                replacements,
                 bytes: written.bytes,
                 created: false,
-            });
+                fileEdit,
+            }, true, { fileEdits: [fileEdit] });
         }
         catch (error) {
             return errorToolResult(toolUse.id, error);

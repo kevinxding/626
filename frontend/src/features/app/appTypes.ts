@@ -29,11 +29,13 @@ export type ProjectChat = {
   name: string
   pinned: boolean
   created?: boolean
+  updatedAtMs?: number
 }
 
 export type SidebarChatItem = {
   id?: string
   name: string
+  updatedAtMs?: number
 }
 
 export type ActiveChat = {

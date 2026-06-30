@@ -1,6 +1,6 @@
 import type { AgentRunEvent, UiGoalSummary } from '../../backendApi'
 import { compactActivityPreview } from '../activity/activityText'
-import type { ActivityPart, ActivityStatus, AssistantTimelinePart } from '../activity/activityTypes'
+import type { ActivityFileEdit, ActivityPart, ActivityStatus, AssistantTimelinePart } from '../activity/activityTypes'
 import { isVisibleActivityPart } from '../activity/activityVisibility'
 import { createContextUsage, DEFAULT_CONTEXT_CHARS_PER_TOKEN, type ContextUsage } from '../context/contextUsage'
 import { assistantThinkingText } from './chatRuntime'
@@ -101,6 +101,52 @@ const agentEventArray = (source: Record<string, unknown> | undefined, key: strin
   const value = source?.[key]
 
   return Array.isArray(value) ? value : undefined
+}
+
+const fileEditToolNames = new Set(['apply_patch', 'file_write', 'notebook_edit'])
+
+const isFileEditToolName = (toolName: string | undefined) =>
+  Boolean(toolName && fileEditToolNames.has(toolName))
+
+const normalizeFileEdit = (value: unknown): ActivityFileEdit | undefined => {
+  if (!isAgentEventRecord(value)) {
+    return undefined
+  }
+
+  const path = agentEventString(value, 'path')
+  const addedLines = agentEventNumber(value, 'addedLines')
+  const removedLines = agentEventNumber(value, 'removedLines')
+
+  if (!path || addedLines === undefined || removedLines === undefined) {
+    return undefined
+  }
+
+  return {
+    path,
+    addedLines,
+    removedLines,
+    created: agentEventBoolean(value, 'created'),
+  }
+}
+
+const eventFileEdits = (event: AgentRunEvent): ActivityFileEdit[] | undefined => {
+  const metadata = agentEventRecord(event, 'metadata')
+  const edits = agentEventArray(metadata, 'fileEdits')
+    ?.map(normalizeFileEdit)
+    .filter((edit): edit is ActivityFileEdit => Boolean(edit))
+
+  return edits?.length ? edits : undefined
+}
+
+const startedFileEdits = (event: AgentRunEvent, toolName: string | undefined): ActivityFileEdit[] | undefined => {
+  if (!isFileEditToolName(toolName)) {
+    return undefined
+  }
+
+  const input = agentEventRecord(event, 'input')
+  const path = agentEventString(input, 'path')
+
+  return path ? [{ path, addedLines: 0, removedLines: 0 }] : undefined
 }
 
 const activityTime = (event: AgentRunEvent) => agentEventNumber(event, 'createdAtMs') ?? Date.now()
@@ -371,16 +417,18 @@ export const normalizeActivityPart = (event: AgentRunEvent, sequence: number): A
   if (type === 'tool_call_started') {
     const toolCallId = getToolEventId(event)
     const toolName = getToolEventName(event)
+    const fileEdits = startedFileEdits(event, toolName)
 
     return {
       id: `tool:${toolCallId ?? fallbackId}`,
-      kind: 'tool',
+      kind: fileEdits ? 'file_edit' : 'tool',
       status: 'running',
-      title: `Running ${toolName}`,
+      title: fileEdits ? 'Editing files' : `Running ${toolName}`,
       summary: compactActivityPreview(previewEventValue(event.input)) ?? 'Tool call started.',
       detail: activityDetail(event, ['toolName', 'safety', 'input']),
       toolCallId,
       inputPreview: compactActivityPreview(previewEventValue(event.input), 260),
+      fileEdits,
       startedAtMs: createdAtMs,
     }
   }
@@ -389,16 +437,18 @@ export const normalizeActivityPart = (event: AgentRunEvent, sequence: number): A
     const toolCallId = getToolEventId(event)
     const toolName = getToolEventName(event)
     const ok = agentEventBoolean(event, 'ok')
+    const fileEdits = eventFileEdits(event)
 
     return {
       id: `tool:${toolCallId ?? fallbackId}`,
-      kind: 'tool',
+      kind: fileEdits ? 'file_edit' : 'tool',
       status: ok === false ? 'failed' : 'completed',
-      title: `${toolName} result`,
+      title: fileEdits ? 'Edited files' : `${toolName} result`,
       summary: compactActivityPreview(agentEventString(event, 'contentPreview')) ?? (ok === false ? 'Tool failed.' : 'Tool returned a result.'),
       detail: activityDetail(event, ['contentPreview', 'metadata']),
       toolCallId,
       outputPreview: compactActivityPreview(agentEventString(event, 'contentPreview'), 260),
+      fileEdits,
       completedAtMs: createdAtMs,
     }
   }
@@ -408,16 +458,18 @@ export const normalizeActivityPart = (event: AgentRunEvent, sequence: number): A
     const toolName = getToolEventName(event)
     const ok = agentEventBoolean(event, 'ok')
     const durationMs = agentEventNumber(event, 'durationMs')
+    const fileEdits = eventFileEdits(event)
 
     return {
       id: `tool:${toolCallId ?? fallbackId}`,
-      kind: 'tool',
+      kind: fileEdits ? 'file_edit' : 'tool',
       status: ok === false ? 'failed' : 'completed',
-      title: `${toolName} ${ok === false ? 'failed' : 'completed'}`,
+      title: fileEdits ? (ok === false ? 'File edit failed' : 'Edited files') : `${toolName} ${ok === false ? 'failed' : 'completed'}`,
       summary: compactActivityPreview(agentEventString(event, 'contentPreview')) ?? (durationMs !== undefined ? `${(durationMs / 1000).toFixed(1)}s` : 'Tool call completed.'),
       detail: activityDetail(event, ['contentPreview', 'metadata', 'durationMs']),
       toolCallId,
       outputPreview: compactActivityPreview(agentEventString(event, 'contentPreview'), 260),
+      fileEdits,
       completedAtMs: createdAtMs,
     }
   }
@@ -504,6 +556,7 @@ export const upsertActivityPart = (activities: ActivityPart[] | undefined, nextP
           inputPreview: nextPart.inputPreview ?? part.inputPreview,
           outputPreview: nextPart.outputPreview ?? part.outputPreview,
           detail: nextPart.detail ?? part.detail,
+          fileEdits: nextPart.fileEdits ?? part.fileEdits,
         }
       : part,
   )
@@ -516,6 +569,7 @@ const mergeActivityPart = (currentPart: ActivityPart, nextPart: ActivityPart): A
   inputPreview: nextPart.inputPreview ?? currentPart.inputPreview,
   outputPreview: nextPart.outputPreview ?? currentPart.outputPreview,
   detail: nextPart.detail ?? currentPart.detail,
+  fileEdits: nextPart.fileEdits ?? currentPart.fileEdits,
 })
 
 export const appendAssistantTimelineText = (
@@ -540,28 +594,37 @@ export const replaceAssistantTimelineText = (
   timelineParts: AssistantTimelinePart[] | undefined,
   text: string,
 ): AssistantTimelinePart[] => {
-  const activityParts = (timelineParts ?? []).filter((part) => part.type === 'activity')
+  const currentParts = timelineParts ?? []
 
-  return text && text !== assistantThinkingText
-    ? [...activityParts, { id: 'text:final', type: 'text', text }]
-    : activityParts
+  if (!text || text === assistantThinkingText) {
+    return currentParts.filter((part) => part.type === 'activity')
+  }
+
+  if (currentParts.some((part) => part.type === 'text')) {
+    let replaced = false
+    const nextParts: AssistantTimelinePart[] = []
+
+    for (const part of currentParts) {
+      if (part.type === 'activity') {
+        nextParts.push(part)
+        continue
+      }
+
+      if (replaced) {
+        continue
+      }
+
+      replaced = true
+      nextParts.push({ ...part, text })
+    }
+
+    return nextParts
+  }
+
+  const activityParts = currentParts.filter((part) => part.type === 'activity')
+
+  return [...activityParts, { id: 'text:final', type: 'text', text }]
 }
-
-export const timelineEndsAtTextBoundary = (timelineParts: AssistantTimelinePart[] | undefined): boolean => {
-  const lastPart = timelineParts?.[timelineParts.length - 1]
-  if (!lastPart || lastPart.type === 'activity') return true
-
-  const text = lastPart.text
-  if (!text.trim()) return false
-  if (/\n\s*$/.test(text)) return true
-
-  return /[.!?]\s*$/.test(text)
-}
-
-export const hasAssistantTimelineActivity = (
-  timelineParts: AssistantTimelinePart[] | undefined,
-  activityId: string,
-): boolean => (timelineParts ?? []).some((part) => part.type === 'activity' && part.activity.id === activityId)
 
 export const upsertAssistantTimelineActivity = (
   timelineParts: AssistantTimelinePart[] | undefined,
@@ -591,11 +654,59 @@ const createHistoricalTimelineParts = (text: string, activities: ActivityPart[])
   return text ? [...activityParts, { id: 'text:historical', type: 'text', text }] : activityParts
 }
 
+const timelineText = (timelineParts: AssistantTimelinePart[]) =>
+  timelineParts
+    .filter((part): part is Extract<AssistantTimelinePart, { type: 'text' }> => part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+
+const completeTimelineText = (
+  timelineParts: AssistantTimelinePart[],
+  finalText: string,
+): AssistantTimelinePart[] => {
+  if (!finalText || finalText === assistantThinkingText) {
+    return timelineParts
+  }
+
+  const currentText = timelineText(timelineParts)
+  if (!currentText) {
+    return [...timelineParts, { id: 'text:historical', type: 'text', text: finalText }]
+  }
+
+  if (finalText.startsWith(currentText) && finalText.length > currentText.length) {
+    return appendAssistantTimelineText(timelineParts, finalText.slice(currentText.length))
+  }
+
+  return replaceAssistantTimelineText(timelineParts, finalText)
+}
+
+const mergeTimelineActivities = (
+  timelineParts: AssistantTimelinePart[],
+  activities: ActivityPart[],
+): AssistantTimelinePart[] =>
+  activities.reduce(
+    (currentParts, activity) => upsertAssistantTimelineActivity(currentParts, activity),
+    timelineParts,
+  )
+
+const createTimelinePartsForMessage = (message: ChatMessage, group: ActivityEventGroup): AssistantTimelinePart[] => {
+  if (timelineText(group.timelineParts).length > 0) {
+    return completeTimelineText(group.timelineParts, message.text)
+  }
+
+  if (message.timelineParts?.length) {
+    return completeTimelineText(mergeTimelineActivities(message.timelineParts, group.activities), message.text)
+  }
+
+  return createHistoricalTimelineParts(message.text, group.activities)
+}
+
 type ActivityEventGroup = {
   key: string
   runId?: string
   turnId?: string
   activities: ActivityPart[]
+  timelineParts: AssistantTimelinePart[]
 }
 
 const activityGroupKey = (event: AgentRunEvent) => eventRunId(event) ?? eventTurnId(event)
@@ -605,32 +716,49 @@ const buildActivityGroupsFromEvents = (events: AgentRunEvent[]): ActivityEventGr
   const groupByKey = new Map<string, ActivityEventGroup>()
   let sequence = 0
 
-  for (const event of events) {
-    const key = activityGroupKey(event)
-    if (!key) continue
-    sequence += 1
-    const activityPart = normalizeActivityPart(event, sequence)
-    if (!activityPart) continue
-
+  const ensureGroup = (event: AgentRunEvent, key: string): ActivityEventGroup => {
     const existing = groupByKey.get(key)
     if (existing) {
-      existing.activities = upsertActivityPart(existing.activities, activityPart)
       existing.runId = existing.runId ?? eventRunId(event)
       existing.turnId = existing.turnId ?? eventTurnId(event)
-      continue
+      return existing
     }
 
     const group = {
       key,
       runId: eventRunId(event),
       turnId: eventTurnId(event),
-      activities: [activityPart],
+      activities: [],
+      timelineParts: [],
     }
     groupByKey.set(key, group)
     groups.push(group)
+    return group
   }
 
-  return groups.filter((group) => group.activities.some(isVisibleActivityPart))
+  for (const event of events) {
+    const key = activityGroupKey(event)
+    if (!key) continue
+    const group = ensureGroup(event, key)
+    const type = getAgentRunEventType(event)
+
+    if (type === 'agent_message_delta') {
+      const delta = agentEventString(event, 'delta')
+      if (delta) {
+        group.timelineParts = appendAssistantTimelineText(group.timelineParts, delta)
+      }
+      continue
+    }
+
+    sequence += 1
+    const activityPart = normalizeActivityPart(event, sequence)
+    if (!activityPart) continue
+
+    group.activities = upsertActivityPart(group.activities, activityPart)
+    group.timelineParts = upsertAssistantTimelineActivity(group.timelineParts, activityPart)
+  }
+
+  return groups.filter((group) => group.activities.some(isVisibleActivityPart) || timelineText(group.timelineParts).length > 0)
 }
 
 export const attachActivityGroupsToMessages = (messages: ChatMessage[], events: AgentRunEvent[] | undefined): ChatMessage[] => {
@@ -644,7 +772,7 @@ export const attachActivityGroupsToMessages = (messages: ChatMessage[], events: 
     .filter((index) => index >= 0)
   if (!assistantIndexes.length) return messages
 
-  const groupByMessageIndex = new Map<number, ActivityPart[]>()
+  const groupByMessageIndex = new Map<number, ActivityEventGroup>()
   const assignedMessageIndexes = new Set<number>()
   const unmatchedGroups: ActivityEventGroup[] = []
 
@@ -661,7 +789,7 @@ export const attachActivityGroupsToMessages = (messages: ChatMessage[], events: 
       unmatchedGroups.push(group)
       continue
     }
-    groupByMessageIndex.set(messageIndex, group.activities)
+    groupByMessageIndex.set(messageIndex, group)
     assignedMessageIndexes.add(messageIndex)
   }
 
@@ -670,13 +798,13 @@ export const attachActivityGroupsToMessages = (messages: ChatMessage[], events: 
   for (let groupIndex = 0; groupIndex < unmatchedGroups.length; groupIndex += 1) {
     const messageIndex = fallbackAssistantIndexes[startIndex + groupIndex]
     if (messageIndex === undefined) continue
-    groupByMessageIndex.set(messageIndex, unmatchedGroups[groupIndex]!.activities)
+    groupByMessageIndex.set(messageIndex, unmatchedGroups[groupIndex]!)
   }
 
   return messages.map((message, index) => {
-    const activities = groupByMessageIndex.get(index)
-    return activities
-      ? { ...message, activities, timelineParts: createHistoricalTimelineParts(message.text, activities) }
+    const group = groupByMessageIndex.get(index)
+    return group
+      ? { ...message, activities: group.activities, timelineParts: createTimelinePartsForMessage(message, group) }
       : message
   })
 }

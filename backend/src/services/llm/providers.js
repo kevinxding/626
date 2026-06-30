@@ -19,7 +19,7 @@ const DEEPSEEK_CAPABILITIES = {
 };
 const MINIMAX_CN_CAPABILITIES = {
     tools: true,
-    vision: false,
+    vision: true,
     streaming: false,
     reasoning: true,
     contextWindowTokens: 100_000,

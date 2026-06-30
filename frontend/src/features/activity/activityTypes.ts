@@ -1,4 +1,4 @@
-export type ActivityKind = 'turn' | 'context' | 'model' | 'tool' | 'approval' | 'gui' | 'result' | 'error'
+export type ActivityKind = 'turn' | 'context' | 'model' | 'tool' | 'approval' | 'gui' | 'file_edit' | 'result' | 'error'
 
 export type ActivityStatus = 'pending' | 'running' | 'waiting_approval' | 'approved' | 'rejected' | 'completed' | 'failed'
 
@@ -15,6 +15,14 @@ export type ActivityPart = {
   completedAtMs?: number
   inputPreview?: string
   outputPreview?: string
+  fileEdits?: ActivityFileEdit[]
+}
+
+export type ActivityFileEdit = {
+  path: string
+  addedLines: number
+  removedLines: number
+  created?: boolean
 }
 
 export type AssistantTimelinePart =

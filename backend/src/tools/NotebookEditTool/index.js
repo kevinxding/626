@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createStructuredErrorResult, createTextResult } from '../../Tool.js';
-import { optionalNonNegativeInteger, optionalString, requiredString, requiredText, resolveWorkspacePath } from '../shared/index.js';
+import { createFileEditSummary, optionalNonNegativeInteger, optionalString, requiredString, requiredText, resolveWorkspacePath } from '../shared/index.js';
 export const NotebookEditTool = {
     name: 'notebook_edit',
     description: 'Edit Jupyter .ipynb cells by inserting, replacing, or deleting JSON notebook cells.',
@@ -24,7 +24,8 @@ export const NotebookEditTool = {
             const path = resolveWorkspacePath(context, requiredString(toolUse.input, 'path'));
             if (!path.relativePath.endsWith('.ipynb'))
                 throw new Error('notebook_edit only supports .ipynb files in v1');
-            const notebook = JSON.parse(await readFile(path.absolutePath, 'utf8'));
+            const previousText = await readFile(path.absolutePath, 'utf8');
+            const notebook = JSON.parse(previousText);
             if (!Array.isArray(notebook.cells))
                 throw new Error('notebook file must contain a cells array');
             const action = requiredString(toolUse.input, 'action');
@@ -45,11 +46,16 @@ export const NotebookEditTool = {
             else {
                 throw new Error('action must be insert, replace, or delete');
             }
-            await writeFile(path.absolutePath, `${JSON.stringify(notebook, null, 2)}\n`, 'utf8');
-            return createTextResult(toolUse.id, JSON.stringify({ path: path.relativePath, action, index, cellCount: notebook.cells.length }, null, 2), true, {
+            const nextText = `${JSON.stringify(notebook, null, 2)}\n`;
+            await writeFile(path.absolutePath, nextText, 'utf8');
+            const fileEdit = createFileEditSummary(path.relativePath, previousText, nextText, {
+                created: false,
+            });
+            return createTextResult(toolUse.id, JSON.stringify({ path: path.relativePath, action, index, cellCount: notebook.cells.length, fileEdit }, null, 2), true, {
                 path: path.relativePath,
                 action,
                 cellCount: notebook.cells.length,
+                fileEdits: [fileEdit],
             });
         }
         catch (error) {

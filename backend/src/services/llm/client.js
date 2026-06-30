@@ -355,10 +355,6 @@ function streamDeltaFromRecord(raw) {
     if (!raw || typeof raw !== 'object')
         return undefined;
     const record = raw;
-    if (typeof record.delta === 'string')
-        return record.delta;
-    if (typeof record.text === 'string')
-        return record.text;
     if (record.type === 'response.output_text.delta' && typeof record.delta === 'string')
         return record.delta;
     const choices = record.choices;
@@ -369,9 +365,6 @@ function streamDeltaFromRecord(raw) {
             const delta = choice.delta?.content;
             if (typeof delta === 'string')
                 return delta;
-            const content = choice.message?.content;
-            if (typeof content === 'string')
-                return content;
         }
     }
     return undefined;

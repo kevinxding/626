@@ -1,11 +1,12 @@
 import type { FormEvent } from 'react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
   Code2,
   ExternalLink,
   Files,
+  Globe2,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -70,6 +71,7 @@ function RightTools({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const sessionSequenceRef = useRef(0)
   const activeSession = openSessions.find((session) => session.id === activeSessionId)
+  const hasOpenSessions = openSessions.length > 0
 
   const openTool = (tool: RightToolItem) => {
     const existingSession = openSessions.find((session) => session.toolId === tool.id)
@@ -156,15 +158,17 @@ function RightTools({
                   </button>
                 )
               })}
-              <button
-                className={`tool-new-button ${showToolLauncher ? 'active' : ''}`}
-                type="button"
-                aria-label="Open tool"
-                aria-pressed={showToolLauncher}
-                onClick={() => setActiveSessionId(null)}
-              >
-                <Plus size={15} />
-              </button>
+              {hasOpenSessions ? (
+                <button
+                  className={`tool-new-button ${showToolLauncher ? 'active' : ''}`}
+                  type="button"
+                  aria-label="Open tool"
+                  aria-pressed={showToolLauncher}
+                  onClick={() => setActiveSessionId(null)}
+                >
+                  <Plus size={15} />
+                </button>
+              ) : null}
             </div>
             <div className="right-header-actions">
               <button
@@ -212,7 +216,7 @@ function RightTools({
                 key={session.id}
               >
                 {session.toolId === 'browser' ? (
-                  <BrowserToolPanel />
+                  <BrowserToolPanel active={session.id === activeSessionId} />
                 ) : session.toolId === 'terminal' ? (
                   <TerminalToolPanel active={session.id === activeSessionId} />
                 ) : (
@@ -227,15 +231,31 @@ function RightTools({
   )
 }
 
-function BrowserToolPanel() {
+function BrowserToolPanel({ active }: { active: boolean }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
-  const [urlInput, setUrlInput] = useState('https://github.com/')
-  const [url, setUrl] = useState('https://github.com/')
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [urlInput, setUrlInput] = useState('')
+  const [url, setUrl] = useState('')
   const [frameKey, setFrameKey] = useState(0)
+  const hasPage = url.length > 0
+
+  useEffect(() => {
+    if (!active) return
+
+    window.requestAnimationFrame(() => inputRef.current?.focus())
+  }, [active])
 
   const go = (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault()
-    setUrl(normalizeBrowserUrl(urlInput))
+    const trimmedUrl = urlInput.trim()
+
+    if (!trimmedUrl) {
+      setUrl('')
+      window.requestAnimationFrame(() => inputRef.current?.focus())
+      return
+    }
+
+    setUrl(normalizeBrowserUrl(trimmedUrl))
   }
 
   const navigateFrame = (direction: 'back' | 'forward') => {
@@ -250,39 +270,54 @@ function BrowserToolPanel() {
   return (
     <div className="browser-tool-panel">
       <div className="browser-toolbar">
-        <button className="browser-icon-button" type="button" aria-label="Back" onClick={() => navigateFrame('back')}>
+        <button className="browser-icon-button" type="button" aria-label="Back" disabled={!hasPage} onClick={() => navigateFrame('back')}>
           <ChevronLeft size={15} />
         </button>
-        <button className="browser-icon-button" type="button" aria-label="Forward" onClick={() => navigateFrame('forward')}>
+        <button className="browser-icon-button" type="button" aria-label="Forward" disabled={!hasPage} onClick={() => navigateFrame('forward')}>
           <ChevronRight size={15} />
         </button>
-        <button className="browser-icon-button" type="button" aria-label="Reload" onClick={() => setFrameKey((value) => value + 1)}>
+        <button className="browser-icon-button" type="button" aria-label="Reload" disabled={!hasPage} onClick={() => setFrameKey((value) => value + 1)}>
           <RefreshCw size={14} />
         </button>
         <form className="browser-url-form" onSubmit={go}>
           <Search size={14} />
           <input
+            ref={inputRef}
             aria-label="Browser URL"
             value={urlInput}
-            placeholder="Enter URL or search"
+            placeholder="输入 URL"
             onChange={(event) => setUrlInput(event.target.value)}
           />
         </form>
-        <button className="browser-icon-button" type="button" aria-label="Open externally" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>
+        <button
+          className="browser-icon-button"
+          type="button"
+          aria-label="Open externally"
+          disabled={!hasPage}
+          onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
+        >
           <ExternalLink size={14} />
         </button>
       </div>
       <div className="browser-frame-shell">
-        <iframe
-          key={`${frameKey}:${url}`}
-          ref={iframeRef}
-          title="Pando browser"
-          src={url}
-          sandbox="allow-downloads allow-forms allow-popups allow-same-origin allow-scripts"
-          referrerPolicy="no-referrer-when-downgrade"
-        />
+        {hasPage ? (
+          <iframe
+            key={`${frameKey}:${url}`}
+            ref={iframeRef}
+            title="Pando browser"
+            src={url}
+            sandbox="allow-downloads allow-forms allow-popups allow-same-origin allow-scripts"
+            referrerPolicy="no-referrer-when-downgrade"
+          />
+        ) : (
+          <div className="browser-empty-state">
+            <Globe2 size={56} strokeWidth={1.9} />
+            <strong>开始浏览</strong>
+            <span>输入 URL 以打开页面</span>
+          </div>
+        )}
       </div>
-      <p className="browser-note">Some sites block embedded frames. Use the external button if the page refuses to load.</p>
+      {hasPage ? <p className="browser-note">Some sites block embedded frames. Use the external button if the page refuses to load.</p> : null}
     </div>
   )
 }

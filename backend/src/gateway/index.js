@@ -3,7 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { DurableRuntime } from '../core/durable/index.js';
 import { loadProjectConfig } from '../services/config/index.js';
 import { LocalAutomationQueue } from '../services/automationQueue/index.js';
+import { previewText } from '../services/events/index.js';
+import { LocalGatewayChannelStore } from '../services/gatewayChannels/index.js';
 import { LocalGatewayStore } from '../services/gateway/index.js';
+import { runGatewayAgent } from './agentRunner.js';
+import { createFeishuGatewayAdapter } from './platforms/feishu.js';
 
 const gatewaySrcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const backendRoot = path.resolve(gatewaySrcRoot, '..');
@@ -17,12 +21,17 @@ const workerId = 'gateway_local';
 const gatewayId = 'local_gateway';
 
 const queue = new LocalAutomationQueue(workspaceRoot);
+const gatewayChannels = new LocalGatewayChannelStore(workspaceRoot);
 const gatewayStore = new LocalGatewayStore(workspaceRoot);
 const durable = new DurableRuntime({ workspaceRoot, workspaceId });
 
 let intervalHandle;
 let shuttingDown = false;
 let heartbeatIntervalMs = 5000;
+let gatewayConfig;
+let platformAdapters = new Map();
+const sessionQueues = new Map();
+const activeInboundMessageKeys = new Set();
 
 async function readFileIfExists(filePath) {
   try {
@@ -36,12 +45,23 @@ async function readFileIfExists(filePath) {
 async function loadGatewayConfig() {
   const projectConfig = await loadProjectConfig(workspaceRoot, readFileIfExists);
   const gateway = projectConfig?.config?.gateway ?? {};
+  const projectChannels = Object.entries(gateway.channels ?? {})
+    .filter(([, channel]) => channel && typeof channel === 'object' && channel.enabled !== false)
+    .map(([id, channel]) => ({ id, ...channel }));
+  const runtimeChannels = await gatewayChannels.readChannels();
+  const channelsById = new Map(projectChannels.map((channel) => [channel.id, channel]));
+  for (const channel of runtimeChannels) {
+    if (channel.enabled !== false) channelsById.set(channel.id, channel);
+    else channelsById.delete(channel.id);
+  }
   return {
     enabled: gateway.enabled !== false,
     heartbeatIntervalMs:
       typeof gateway.heartbeatIntervalMs === 'number' && gateway.heartbeatIntervalMs > 0
         ? gateway.heartbeatIntervalMs
         : 5000,
+    allowUsers: Array.isArray(gateway.allowUsers) ? gateway.allowUsers : [],
+    channels: [...channelsById.values()],
   };
 }
 
@@ -69,6 +89,229 @@ async function writeGatewayHeartbeat(status, message, metadata) {
     message,
     metadata,
   });
+}
+
+async function updatePlatformStatus(channelId, patch) {
+  const current = await gatewayStore.readStatus();
+  await gatewayStore.updateStatus({
+    platforms: {
+      ...(current.platforms ?? {}),
+      [channelId]: {
+        ...(current.platforms?.[channelId] ?? {}),
+        ...patch,
+      },
+    },
+  });
+}
+
+async function startPlatformAdapters() {
+  await syncPlatformAdapters();
+}
+
+async function syncPlatformAdapters() {
+  if (!gatewayConfig?.enabled) {
+    await stopPlatformAdapters();
+    return;
+  }
+
+  const wantedAdapters = new Map();
+  for (const channel of gatewayConfig.channels) {
+    if (channel.kind === 'feishu' || channel.kind === 'lark') {
+      wantedAdapters.set(channel.id, {
+        channel,
+        signature: adapterSignature(channel),
+      });
+    }
+  }
+
+  for (const [id, record] of platformAdapters.entries()) {
+    const wanted = wantedAdapters.get(id);
+    if (!wanted || wanted.signature !== record.signature) {
+      await record.adapter.stop().catch(() => undefined);
+      platformAdapters.delete(id);
+    }
+  }
+
+  for (const [id, wanted] of wantedAdapters.entries()) {
+    if (platformAdapters.has(id)) continue;
+    const adapter = createFeishuGatewayAdapter({
+      channelId: wanted.channel.id,
+      channel: wanted.channel,
+      globalAllowedUsers: gatewayConfig.allowUsers,
+      onStatus: (status) => updatePlatformStatus(wanted.channel.id, status),
+      onMessage: handlePlatformMessage,
+    });
+    await updatePlatformStatus(adapter.id, adapter.status('starting'));
+    await adapter.start();
+    platformAdapters.set(id, { adapter, signature: wanted.signature });
+  }
+}
+
+async function stopPlatformAdapters() {
+  const records = [...platformAdapters.values()];
+  platformAdapters = new Map();
+  await Promise.all(records.map((record) => record.adapter.stop().catch(() => undefined)));
+}
+
+function adapterSignature(channel) {
+  return JSON.stringify({
+    id: channel.id,
+    kind: channel.kind,
+    appId: channel.appId ?? channel.appIdEnv,
+    appSecret: channel.appSecret ?? channel.appSecretEnv,
+    domain: channel.domain,
+    allowedUsers: channel.allowedUsers,
+    allowAllUsers: channel.allowAllUsers,
+    allowGroupMessages: channel.allowGroupMessages,
+    groupSessionsPerUser: channel.groupSessionsPerUser,
+    replyChunkChars: channel.replyChunkChars,
+  });
+}
+
+async function handlePlatformMessage(message) {
+  const startedAtMs = Date.now();
+  const inboundMessageKey = gatewayInboundMessageKey(message);
+  const sessionKey = `${message.platform}:${message.channelId}:${message.chatType}:${message.chatId}:${
+    message.groupSessionsPerUser !== false && message.chatType !== 'p2p' ? message.userId ?? 'unknown' : 'chat'
+  }`;
+  if (activeInboundMessageKeys.has(inboundMessageKey)) {
+    await appendGatewayEvent('gateway_inbound_duplicate_ignored', {
+      platform: message.platform,
+      channelId: message.channelId,
+      chatId: message.chatId,
+      sourceMessageId: message.sourceMessageId,
+      reason: 'already_processing',
+    });
+    return { shouldReply: false, duplicate: true };
+  }
+
+  activeInboundMessageKeys.add(inboundMessageKey);
+  try {
+    const inbound = await gatewayStore.beginInboundMessage({
+      key: inboundMessageKey,
+      platform: message.platform,
+      channelId: message.channelId,
+      chatId: message.chatId,
+      sourceMessageId: message.sourceMessageId,
+      receivedAtMs: startedAtMs,
+    });
+    if (!inbound.accepted) {
+      await appendGatewayEvent('gateway_inbound_duplicate_ignored', {
+        platform: message.platform,
+        channelId: message.channelId,
+        chatId: message.chatId,
+        sourceMessageId: message.sourceMessageId,
+        reason: inbound.record?.status ?? 'already_seen',
+      });
+      return { shouldReply: false, duplicate: true };
+    }
+
+  await appendGatewayEvent('gateway_inbound_received', {
+    platform: message.platform,
+    channelId: message.channelId,
+    chatId: message.chatId,
+    chatType: message.chatType,
+    userId: message.userId,
+    sourceMessageId: message.sourceMessageId,
+  });
+
+  return await enqueueSessionWork(sessionKey, async () => {
+    try {
+      const result = await runGatewayAgent({
+        workspaceRoot,
+        workspaceId,
+        ...message,
+        onEvent: (event) =>
+          appendGatewayEvent('gateway_agent_event', {
+            platform: message.platform,
+            channelId: message.channelId,
+            threadId: event.threadId,
+            eventType: event.type,
+            runId: event.runId,
+          }),
+      });
+      const finishedAtMs = Date.now();
+      const run = await gatewayStore.appendRun({
+        jobId: message.sourceMessageId,
+        startedAtMs,
+        finishedAtMs,
+        durationMs: finishedAtMs - startedAtMs,
+        status: 'completed',
+        summary: `Handled ${message.platform} message`,
+        message: previewText(message.text, 500),
+        channel: message.channelId,
+        target: message.chatId,
+      });
+      await incrementProcessedMessages(1);
+      await appendGatewayEvent('gateway_inbound_completed', {
+        platform: message.platform,
+        channelId: message.channelId,
+        chatId: message.chatId,
+        threadId: result.threadId,
+        runId: result.runId ?? run.runId,
+        gatewayRunId: run.runId,
+      });
+      await gatewayStore.finishInboundMessage(inboundMessageKey, {
+        status: 'completed',
+        threadId: result.threadId,
+        runId: result.runId ?? run.runId,
+      });
+      return result;
+    } catch (error) {
+      const finishedAtMs = Date.now();
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      await gatewayStore.appendRun({
+        jobId: message.sourceMessageId,
+        startedAtMs,
+        finishedAtMs,
+        durationMs: finishedAtMs - startedAtMs,
+        status: 'failed',
+        summary: `Failed ${message.platform} message`,
+        message: errorMessage,
+        channel: message.channelId,
+        target: message.chatId,
+      });
+      await incrementProcessedMessages(1);
+      await appendGatewayEvent('gateway_inbound_failed', {
+        platform: message.platform,
+        channelId: message.channelId,
+        chatId: message.chatId,
+        message: errorMessage,
+      });
+      await gatewayStore.finishInboundMessage(inboundMessageKey, {
+        status: 'failed',
+        error: errorMessage,
+      });
+      throw error;
+    }
+  });
+  } finally {
+    activeInboundMessageKeys.delete(inboundMessageKey);
+  }
+}
+
+function gatewayInboundMessageKey(message) {
+  return `${message.platform}:${message.channelId}:${message.sourceMessageId ?? `${message.chatId}:${message.sourceEventId ?? 'unknown'}`}`;
+}
+
+async function incrementProcessedMessages(delta) {
+  const status = await gatewayStore.readStatus();
+  await gatewayStore.updateStatus({
+    processedMessages: status.processedMessages + delta,
+  });
+}
+
+async function enqueueSessionWork(key, task) {
+  const previous = sessionQueues.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  sessionQueues.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (sessionQueues.get(key) === next) {
+      sessionQueues.delete(key);
+    }
+  }
 }
 
 function scheduleSummary(schedule) {
@@ -179,8 +422,10 @@ async function processMessage(message) {
 }
 
 async function tick() {
+  gatewayConfig = await loadGatewayConfig();
   const status = await gatewayStore.readStatus();
   if (status.running === false) {
+    await stopPlatformAdapters();
     const paused = await gatewayStore.updateStatus({
       processAlive: true,
       pid: process.pid,
@@ -191,6 +436,8 @@ async function tick() {
     await writeGatewayHeartbeat('paused', 'Gateway paused by status flag.', paused);
     return;
   }
+
+  await syncPlatformAdapters();
 
   const [schedules, triggers, messages] = await Promise.all([
     queue.dueSchedules(),
@@ -234,7 +481,7 @@ async function tick() {
 }
 
 async function main() {
-  const gatewayConfig = await loadGatewayConfig();
+  gatewayConfig = await loadGatewayConfig();
   heartbeatIntervalMs = gatewayConfig.heartbeatIntervalMs;
   const existingStatus = await gatewayStore.readStatus();
   const running = gatewayConfig.enabled ? existingStatus.running !== false : false;
@@ -253,6 +500,7 @@ async function main() {
   console.log(`Pando Gateway starting in ${workspaceRoot}`);
   console.log(`Gateway runtime data: ${runtimeDataRoot}`);
   console.log(`Gateway processing: ${running ? 'enabled' : 'paused'}`);
+  console.log(`Gateway platform adapters: ${gatewayConfig.channels.length}`);
 
   await appendGatewayEvent('gateway_started', {
     gatewayId,
@@ -260,6 +508,10 @@ async function main() {
     startedAtMs,
     running,
   });
+
+  if (running) {
+    await startPlatformAdapters();
+  }
 
   await tick();
   intervalHandle = setInterval(() => {
@@ -287,6 +539,7 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   if (intervalHandle) clearInterval(intervalHandle);
+  await stopPlatformAdapters();
   await gatewayStore.updateStatus({
     processAlive: false,
     pid: process.pid,
